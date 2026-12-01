@@ -1,0 +1,22 @@
+@model PaginationViewModel
+
+@if (Model.TotalPages > 1)
+{
+    <nav aria-label="Навігація сторінками" class="mt-3">
+        <ul class="pagination pagination-sm">
+            <li class="page-item @(Model.Page <= 1 ? "disabled" : "")">
+                <a class="page-link" asp-action="@Model.Action" asp-route-page="@(Model.Page - 1)">Попередня</a>
+            </li>
+            @for (var i = 1; i <= Model.TotalPages; i++)
+            {
+                <li class="page-item @(i == Model.Page ? "active" : "")">
+                    <a class="page-link" asp-action="@Model.Action" asp-route-page="@i">@i</a>
+                </li>
+            }
+            <li class="page-item @(Model.Page >= Model.TotalPages ? "disabled" : "")">
+                <a class="page-link" asp-action="@Model.Action" asp-route-page="@(Model.Page + 1)">Наступна</a>
+            </li>
+        </ul>
+        <p class="text-muted small mb-0">Усього записів: @Model.TotalCount</p>
+    </nav>
+}

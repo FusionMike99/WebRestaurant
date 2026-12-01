@@ -1,0 +1,64 @@
+@model DishDetailsDto
+@{
+    ViewData["Title"] = $"Деталі страви: {Model.Name}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Деталі страви</h1>
+    <div class="d-flex gap-2">
+        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-primary">Редагувати</a>
+        <a asp-action="EditRecipe" asp-route-dishId="@Model.Id" class="btn btn-outline-secondary">Редагувати рецепт</a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Назад до списку</a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <dl class="row mb-0">
+            <dt class="col-sm-3">Назва</dt>
+            <dd class="col-sm-9">@Model.Name</dd>
+
+            <dt class="col-sm-3">Категорія</dt>
+            <dd class="col-sm-9">@Model.CategoryName</dd>
+
+            <dt class="col-sm-3">Вага</dt>
+            <dd class="col-sm-9">@Model.Weight.ToString("0.###") @Model.DishUnitName</dd>
+
+            <dt class="col-sm-3">Вартість</dt>
+            <dd class="col-sm-9">@Model.Cost.ToString("0.00") грн</dd>
+        </dl>
+    </div>
+</div>
+
+<h2 class="h5 mb-3">Склад рецепту</h2>
+
+@if (Model.RecipeItems.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Для цієї страви ще не додано інгредієнтів.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead class="table-light">
+                <tr>
+                    <th>Інгредієнт</th>
+                    <th>Кількість</th>
+                    <th>Одиниця виміру</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.RecipeItems)
+                {
+                    <tr>
+                        <td>@item.IngredientName</td>
+                        <td>@item.Quantity.ToString("0.###")</td>
+                        <td>@item.UnitName</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

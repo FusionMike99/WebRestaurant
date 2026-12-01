@@ -1,0 +1,27 @@
+@model IngredientListItemDto
+@{
+    ViewData["Title"] = $"Деталі інгредієнта: {Model.Name}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Деталі інгредієнта</h1>
+    <div class="d-flex gap-2">
+        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-primary">Редагувати</a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Назад до списку</a>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <dl class="row mb-0">
+            <dt class="col-sm-3">Назва</dt>
+            <dd class="col-sm-9">@Model.Name</dd>
+
+            <dt class="col-sm-3">Кількість</dt>
+            <dd class="col-sm-9">@Model.Count.ToString("0.###") @Model.IngredientUnitName</dd>
+
+            <dt class="col-sm-3">Дата доставки</dt>
+            <dd class="col-sm-9">@Model.DeliveryDate.ToString("dd.MM.yyyy")</dd>
+        </dl>
+    </div>
+</div>

@@ -1,0 +1,67 @@
+@model MenuDishesEditDto
+@{
+    ViewData["Title"] = "Страви плану меню";
+    var selectedDishIds = Model.SelectedDishIds.ToHashSet();
+}
+
+<h1 class="h3 mb-2">Страви плану меню</h1>
+<p class="text-muted mb-3">
+    Період дії: <strong>@Model.PlanStartDate.ToString("dd.MM.yyyy")</strong> — <strong>@Model.PlanEndDate.ToString("dd.MM.yyyy")</strong>
+</p>
+
+<form asp-action="EditMenuDishes" method="post">
+    <input type="hidden" name="menuId" value="@Model.MenuId" />
+
+    @if (Model.AllDishes.Count == 0)
+    {
+        <div class="alert alert-warning" role="alert">
+            У каталозі немає доступних страв для додавання.
+        </div>
+    }
+    else
+    {
+        <div class="table-responsive mb-3">
+            <table class="table table-striped table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="width: 3rem;">Вибір</th>
+                        <th>Назва</th>
+                        <th>Категорія</th>
+                        <th>Вага</th>
+                        <th class="text-end">Вартість</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var dish in Model.AllDishes)
+                    {
+                        var isChecked = selectedDishIds.Contains(dish.Id);
+                        <tr>
+                            <td>
+                                <div class="form-check">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           name="selectedDishIds"
+                                           value="@dish.Id"
+                                           id="dish_@dish.Id"
+                                           @(isChecked ? "checked" : null) />
+                                </div>
+                            </td>
+                            <td>
+                                <label class="form-check-label" for="dish_@dish.Id">@dish.Name</label>
+                            </td>
+                            <td>@dish.CategoryName</td>
+                            <td>@dish.Weight.ToString("0.###") @dish.DishUnitName</td>
+                            <td class="text-end">@dish.Cost.ToString("N2") грн</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Зберегти страви</button>
+        <a asp-action="Details" asp-route-id="@Model.MenuId" class="btn btn-outline-secondary">Деталі</a>
+        <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+    </div>
+</form>

@@ -1,0 +1,173 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using WebApplicationRestaurant.Application.Abstractions;
+using WebApplicationRestaurant.Application.Common;
+using WebApplicationRestaurant.Application.DTOs;
+using WebApplicationRestaurant.Application.Observability;
+using WebApplicationRestaurant.Domain.Entities;
+
+namespace WebApplicationRestaurant.Application.Services.Catalog;
+
+public interface ILookupService<TEntity> where TEntity : class, ILookupEntity, new()
+{
+    Task<PagedResult<LookupItemDto>> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<LookupItemDto>> GetAllActiveAsync(CancellationToken cancellationToken = default);
+    Task<LookupEditDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
+    Task<Result<int>> CreateAsync(LookupEditDto dto, CancellationToken cancellationToken = default);
+    Task<Result> UpdateAsync(LookupEditDto dto, CancellationToken cancellationToken = default);
+    Task<Result> ArchiveOrDeleteAsync(int id, CancellationToken cancellationToken = default);
+}
+
+public sealed class LookupService<TEntity>(
+    IApplicationDbContext context,
+    ILogger<LookupService<TEntity>> logger) : ILookupService<TEntity>
+    where TEntity : class, ILookupEntity, new()
+{
+    public async Task<PagedResult<LookupItemDto>> GetPageAsync(
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = context.Set<TEntity>()
+            .AsNoTracking()
+            .Where(x => !x.IsArchived)
+            .OrderBy(x => x.Name);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .Skip((normalizedPage - 1) * normalizedSize)
+            .Take(normalizedSize)
+            .Select(x => new LookupItemDto(x.Id, x.Name))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<LookupItemDto>(items, normalizedPage, normalizedSize, totalCount);
+    }
+
+    public async Task<IReadOnlyList<LookupItemDto>> GetAllActiveAsync(CancellationToken cancellationToken = default) =>
+        await context.Set<TEntity>()
+            .AsNoTracking()
+            .Where(x => !x.IsArchived)
+            .OrderBy(x => x.Name)
+            .Select(x => new LookupItemDto(x.Id, x.Name))
+            .ToListAsync(cancellationToken);
+
+    public async Task<LookupEditDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default) =>
+        await context.Set<TEntity>()
+            .AsNoTracking()
+            .Where(x => x.Id == id && !x.IsArchived)
+            .Select(x => new LookupEditDto { Id = x.Id, Name = x.Name })
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<Result<int>> CreateAsync(LookupEditDto dto, CancellationToken cancellationToken = default)
+    {
+        var name = dto.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Result<int>.ValidationError("Назва є обов'язковою.");
+        }
+
+        var duplicateExists = await context.Set<TEntity>()
+            .AsNoTracking()
+            .AnyAsync(x => x.Name.ToLower() == name.ToLower(), cancellationToken);
+        if (duplicateExists)
+        {
+            return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
+        }
+
+        var entity = new TEntity { Name = name, IsArchived = false };
+        context.Set<TEntity>().Add(entity);
+        await context.SaveChangesAsync(cancellationToken);
+
+        logger.CatalogOperationCompleted(typeof(TEntity).Name, entity.Id, "created");
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", typeof(TEntity).Name),
+            new KeyValuePair<string, object?>("action", "created"));
+
+        return Result<int>.Ok(entity.Id);
+    }
+
+    public async Task<Result> UpdateAsync(LookupEditDto dto, CancellationToken cancellationToken = default)
+    {
+        var name = dto.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Result.ValidationError("Назва є обов'язковою.");
+        }
+
+        var entity = await context.Set<TEntity>()
+            .FirstOrDefaultAsync(x => x.Id == dto.Id && !x.IsArchived, cancellationToken);
+        if (entity is null)
+        {
+            return Result.NotFound();
+        }
+
+        var duplicateExists = await context.Set<TEntity>()
+            .AsNoTracking()
+            .AnyAsync(x => x.Id != dto.Id && x.Name.ToLower() == name.ToLower(), cancellationToken);
+        if (duplicateExists)
+        {
+            return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
+        }
+
+        entity.Name = name;
+        await context.SaveChangesAsync(cancellationToken);
+
+        logger.CatalogOperationCompleted(typeof(TEntity).Name, entity.Id, "updated");
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", typeof(TEntity).Name),
+            new KeyValuePair<string, object?>("action", "updated"));
+
+        return Result.Ok();
+    }
+
+    public async Task<Result> ArchiveOrDeleteAsync(int id, CancellationToken cancellationToken = default)
+    {
+        var entity = await context.Set<TEntity>()
+            .FirstOrDefaultAsync(x => x.Id == id && !x.IsArchived, cancellationToken);
+        if (entity is null)
+        {
+            return Result.NotFound();
+        }
+
+        var isReferenced = await IsReferencedAsync(id, cancellationToken);
+        if (isReferenced)
+        {
+            entity.IsArchived = true;
+        }
+        else
+        {
+            context.Set<TEntity>().Remove(entity);
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+
+        var operation = isReferenced ? "archived" : "deleted";
+        logger.CatalogOperationCompleted(typeof(TEntity).Name, id, operation);
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", typeof(TEntity).Name),
+            new KeyValuePair<string, object?>("action", operation));
+
+        return Result.Ok();
+    }
+
+    private Task<bool> IsReferencedAsync(int id, CancellationToken cancellationToken)
+    {
+        if (typeof(TEntity) == typeof(Category))
+        {
+            return context.Dishes.AsNoTracking().AnyAsync(d => d.CategoryId == id, cancellationToken);
+        }
+
+        if (typeof(TEntity) == typeof(DishUnit))
+        {
+            return context.Dishes.AsNoTracking().AnyAsync(d => d.DishUnitId == id, cancellationToken);
+        }
+
+        if (typeof(TEntity) == typeof(IngredientUnit))
+        {
+            return context.Ingredients.AsNoTracking().AnyAsync(i => i.IngredientUnitId == id, cancellationToken);
+        }
+
+        return Task.FromResult(false);
+    }
+}

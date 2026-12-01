@@ -1,0 +1,26 @@
+@model IReadOnlyList<PlaceOptionDto>
+
+<div class="card h-100 shadow-sm">
+    <div class="card-header fw-semibold">Офіціант</div>
+    <div class="list-group list-group-flush">
+        <a class="list-group-item list-group-item-action" asp-area="Waiter" asp-controller="BookingTables" asp-action="Index">Резервація столиків</a>
+        <a class="list-group-item list-group-item-action" asp-area="Waiter" asp-controller="Ordering" asp-action="Index">Оформлення замовлення</a>
+        <a class="list-group-item list-group-item-action" asp-area="Waiter" asp-controller="ChangingOrderStatuses" asp-action="Index">Мої замовлення та зміна статусу</a>
+    </div>
+    <div class="card-body">
+        <h2 class="h6 mb-2">Столики, за які ви відповідальні сьогодні:</h2>
+        @if (Model.Count == 0)
+        {
+            <p class="text-muted small mb-0">На сьогодні столики не призначено.</p>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var place in Model)
+                {
+                    <span class="badge bg-primary">Столик №@place.Number</span>
+                }
+            </div>
+        }
+    </div>
+</div>

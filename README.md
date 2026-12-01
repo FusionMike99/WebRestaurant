@@ -1,138 +1,109 @@
 # WebApplicationRestaurant
 
-An ASP.NET Core MVC web application for managing day-to-day restaurant operations: menu and recipe catalogs, staff schedules, table bookings, customer order taking, kitchen dish preparation workflows, and ingredient supply requests.
+An ASP.NET Core 11 MVC web application for managing day-to-day restaurant operations: menu and recipe catalogs, staff schedules, table reservations, customer order taking, kitchen dish preparation workflows, and ingredient supply procurement.
 
-The application UI and validation messages are localized in Ukrainian.
+The application UI and validation messages are localized in Ukrainian (`uk-UA`).
 
-## Features by Role
+## Architecture
 
-The application separates operational workflows into four role-based MVC areas:
-
-- **IS Administrator (`adminIS` — `Areas/Administration`)**
-  - Manage dish categories, dishes, and dish recipes (`EditRecipe`)
-  - Manage ingredients and measurement units (for dishes and ingredients)
-  - Maintain reference statuses for dishes, customer orders, and ingredient orders
-  - Update ingredient supply order statuses (`ChangingOrderIngredientsStatuses`)
-  - Manage application users and Identity roles
-- **Restaurant Administrator (`adminRes` — `Areas/RestaurantAdministration`)**
-  - Create and edit date-ranged menu plans and assign dishes (`MenuPlans` / `EditMenuDishes`)
-  - Manage waiter shift schedules and assigned tables/places (`Schedules` / `EditSchedulePlaces`)
-- **Waiter (`waiter` — `Areas/Waiter`)**
-  - View today's assigned tables on the home dashboard
-  - Book and manage table reservations (`BookingTables`)
-  - Take customer orders using a session-backed shopping cart (`Ordering`)
-  - Track kitchen progress and close completed orders (`ChangingOrderStatuses`)
-- **Cook (`cooker` — `Areas/Cooker`)**
-  - Track incoming ordered dishes and transition preparation statuses (`awaiting` → `accepted` → `ready`) (`ChangingDishStatuses`)
-  - Build and submit ingredient procurement orders using a session-backed cart (`OrderingIngredients`)
-
-## Tech Stack
-
-- **Framework:** ASP.NET Core 11 MVC (`net11.0`, C# 15, nullable reference types enabled)
-- **Data Access:** Entity Framework Core 11.0.0 with PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` 11.0.0 `snake_case` schema)
-- **Authentication & Authorization:** ASP.NET Core Identity (`IdentityDbContext<User>`)
-- **Frontend:** Razor Views, Bootstrap 4.6.0 (`libman.json`), jQuery, jQuery Validation, static asset delivery via `MapStaticAssets()`
-- **Session State:** `DistributedMemoryCache` + `ISession` JSON extensions (`System.Text.Json`)
-- **Observability:** OpenTelemetry (`OpenTelemetry.Extensions.Hosting`, `Npgsql.OpenTelemetry`, OTLP exporter) for structured logs (`[LoggerMessage]`), distributed traces (`ActivitySource`), and metrics (`Meter`)
-
-## Project Structure
+The solution (`WebApplicationRestaurant.sln`) follows a layered Clean Architecture structure:
 
 ```text
 WebRestaurant/
-├── Areas/
-│   ├── Administration/            # Catalog, reference data, users, roles, supply order statuses
-│   ├── RestaurantAdministration/  # Menu plans and waiter shift schedules
-│   ├── Cooker/                    # Dish prep status updates and ingredient ordering
-│   └── Waiter/                    # Table booking, customer ordering, order status updates
-├── Controllers/                   # HomeController (role-based landing), AccountController (login/logout)
-├── Data/                          # ApplicationContext (EF Core Fluent API configuration for PostgreSQL)
-├── Migrations/                    # EF Core PostgreSQL migrations (InitialCreate)
-├── Models/                        # Domain entities (Dish, Category, Ingredient, MenuPlan, Order, Place, Schedule, User, ...)
-├── Observability/                 # OpenTelemetry setup, [LoggerMessage] events, ActivitySource/Meter, context middleware
-├── ViewModels/                    # MVC view models
-├── Views/                         # Shared layouts and root views
-├── wwwroot/                       # Static assets (CSS, JS, Bootstrap 4.6, jQuery)
-├── Program.cs                     # Application startup, DI, Identity, localization, seeding, routing
-├── SampleData.cs                  # Lookup table seeding (categories, statuses, units)
-├── UserRoleInitializer.cs         # Default roles and demo user seeding
-├── SessionExtensions.cs           # Typed JSON session helpers
-└── docker-compose.telemetry.yml   # Optional standalone .NET Aspire Dashboard for local OTLP inspection
+├── Directory.Build.props                    # Shared net11.0 & strict nullable settings
+├── WebApplicationRestaurant.sln
+├── Dockerfile                               # Multi-stage non-root container image
+├── docker-compose.yml                       # Local stack: PostgreSQL 17 + Redis 7 + Web
+├── docker-compose.telemetry.yml             # Optional standalone .NET Aspire Dashboard
+├── .github/workflows/ci.yml                 # GitHub Actions CI (restore, build, test)
+├── src/
+│   ├── WebApplicationRestaurant.Domain/         # Entities, workflow enums, role/policy constants
+│   ├── WebApplicationRestaurant.Application/    # Use-case services, DTOs, abstractions, telemetry
+│   ├── WebApplicationRestaurant.Infrastructure/ # EF Core 11/PostgreSQL, migrations, Identity, seeding, OTel
+│   └── WebApplicationRestaurant.Web/            # ASP.NET Core MVC host, middleware, Areas, Bootstrap 5 views
+└── tests/
+    ├── WebApplicationRestaurant.UnitTests/      # Domain & Application service unit tests (xUnit)
+    └── WebApplicationRestaurant.IntegrationTests/ # WebApplicationFactory HTTP, RBAC, CSRF, IDOR tests
 ```
+
+## Features by Role
+
+- **IS Administrator (`adminIS` — `Areas/Administration`)**
+  - Manage categories, dish/ingredient units (with soft-archive protection), dishes, and recipes with ingredient quantities
+  - Manage ingredient inventory and close ingredient procurement orders (atomically replenishing stock)
+  - Manage users (preserving distinct login/email, token-based admin password reset) and Identity roles
+- **Restaurant Administrator (`adminRes` — `Areas/RestaurantAdministration`)**
+  - Manage non-overlapping date-ranged menu plans and dish assignments
+  - Manage waiter shift schedules and table assignments
+- **Waiter (`waiter` — `Areas/Waiter`)**
+  - View today's assigned tables on the home dashboard (supports multi-role accounts)
+  - Manage tables and multi-slot table reservations with cancellation history
+  - Take customer orders with session-backed DTO cart and server-side price/total calculation
+  - Track kitchen preparation progress and close completed orders (ownership-enforced)
+- **Cook (`cooker` — `Areas/Cooker`)**
+  - Advance ordered dish preparation statuses (`Awaiting` → `Accepted` → `Ready`) with state-machine validation and cook assignment
+  - Submit ingredient procurement orders via session-backed cart
+
+## Tech Stack
+
+- **Framework:** ASP.NET Core 11 MVC (`net11.0`, C# 15, strict nullable reference types)
+- **Data Access:** EF Core 11.0.0 + PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` `snake_case`, `numeric` money/quantities, `date`/`timestamptz`, `xmin` optimistic concurrency, `UNIQUE`/`CHECK`/GiST constraints)
+- **Security:** ASP.NET Core Identity (strong password policy + account lockout), `FallbackPolicy`, per-Area role policies, global `AutoValidateAntiforgeryTokenAttribute`, POST-only state mutations, security headers (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`)
+- **Frontend:** Razor Views, Bootstrap 5.3.3, jQuery 3.7.1, jQuery Validation 1.21.0 (`MapStaticAssets()`)
+- **Caching & Session:** Optional Redis (`ConnectionStrings:Redis`) with automatic `DistributedMemoryCache` fallback
+- **Observability & Ops:** OpenTelemetry (logs, traces, metrics, opt-in OTLP), PII-free `[LoggerMessage]` events, `/health/live` & `/health/ready` endpoints
 
 ## Getting Started
 
 ### Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
-- [PostgreSQL](https://www.postgresql.org/) (15+ recommended)
-- [Docker](https://www.docker.com/) (optional, for the local `.NET Aspire Dashboard` telemetry viewer)
+- [PostgreSQL](https://www.postgresql.org/) 15+ (or Docker via `docker compose up`)
+- [Docker](https://www.docker.com/) (optional, for local stack / Aspire Dashboard)
 
-### 1. Configure the Database Connection
+### 1. Configure Connection Strings
 
-Update `ConnectionStrings:DefaultConnection` in `appsettings.json` (or override it via `appsettings.Development.json` / user secrets / `ConnectionStrings__DefaultConnection` environment variable) to point to your PostgreSQL instance:
-
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=postgres"
-  }
-}
-```
-
-### 2. Apply EF Core Migrations
-
-Apply the Entity Framework Core migrations to create the PostgreSQL database and schema:
+`src/WebApplicationRestaurant.Web/appsettings.Development.json` provides a default local PostgreSQL connection string. For non-development environments, supply credentials via User Secrets or environment variables:
 
 ```bash
-dotnet ef database update
+export ConnectionStrings__DefaultConnection="Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=<secret>"
+# Optional Redis distributed session store:
+export ConnectionStrings__Redis="localhost:6379"
 ```
 
-### 3. Build and Run
+### 2. Apply Migrations & Seed Data
 
 ```bash
-dotnet restore
-dotnet build
-dotnet run
+# Via EF Core CLI
+dotnet ef database update \
+  --project src/WebApplicationRestaurant.Infrastructure/WebApplicationRestaurant.Infrastructure.csproj \
+  --startup-project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj
+
+# Or as a one-shot init job (applies migrations + seeds reference data & roles)
+dotnet run --project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj -- --migrate
 ```
 
-By default, the application listens on:
+### 3. Build, Test & Run
 
-- HTTPS: `https://localhost:5001`
-- HTTP: `http://localhost:5000`
+```bash
+dotnet build WebApplicationRestaurant.sln
+dotnet test WebApplicationRestaurant.sln
+dotnet run --project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj
+```
 
-On startup, `SampleData.Initialize` and `UserRoleInitializer.InitializeAsync` automatically seed lookup tables, roles, and default accounts if they do not already exist.
+Or launch the full containerized stack (PostgreSQL + Redis + Web on `http://localhost:8080`):
 
-## Observability (OpenTelemetry)
+```bash
+docker compose up --build
+```
 
-The application uses **OpenTelemetry** (`WebApplicationRestaurant.Observability`) across all three telemetry signals:
+## Development Demo Accounts
 
-- **Structured Logs:** `Microsoft.Extensions.Logging` with source-generated `[LoggerMessage]` events (`LogEvents`), `SimpleConsole` in `Development`, `JsonConsole` in `Production`, and OpenTelemetry log bridge (`IncludeFormattedMessage`, `IncludeScopes`). Every request enriches `Activity.Current` and `ILogger` scopes with authenticated user metadata (`UserId`, `UserName`, `UserRoles`) and MVC route info (`Area`, `Controller`, `Action`) via `TelemetryContextMiddleware`.
-- **Distributed Traces:** Automatic ASP.NET Core, `HttpClient`, and `Npgsql` (PostgreSQL) spans plus custom business spans (`Order.Create`, `Order.Close`, `IngredientOrder.Create`).
-- **Metrics:** ASP.NET Core, `HttpClient`, `.NET Runtime`, `Npgsql`, and custom restaurant counters/histograms (`restaurant.auth.logins`, `restaurant.orders.created`, `restaurant.orders.items_count`, `restaurant.orders.closed`, `restaurant.dishes.status_changes`, `restaurant.tables.reservations`, `restaurant.ingredient_orders.created`, `restaurant.ingredient_orders.closed`, `restaurant.admin.user_events`).
-
-### Viewing Telemetry Locally with .NET Aspire Dashboard
-
-OTLP export is **opt-in**: if no endpoint is configured, the app logs to the console without attempting background OTLP connections.
-
-1. Start the standalone Aspire Dashboard:
-
-   ```bash
-   docker compose -f docker-compose.telemetry.yml up -d
-   ```
-
-2. Run the application with OTLP export enabled (via environment variable or `OpenTelemetry:OtlpEndpoint` in `appsettings.Development.json`):
-
-   ```bash
-   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 dotnet run
-   ```
-
-3. Open the Aspire Dashboard UI at `http://localhost:18888` to inspect **Structured Logs**, **Traces**, and **Metrics**.
-
-## Default Seeded Accounts
+Seeded **only in `Development`** (or when `Seeding:SeedDemoUsers=true`). For Production, set `BootstrapAdmin:UserName` and `BootstrapAdmin:Password` environment variables.
 
 | Role | Username | Password |
 | :--- | :--- | :--- |
-| `adminIS` | `adminIS1` | `admin` |
-| `adminRes` | `adminRes1` | `admin` |
-| `waiter` | `waiter1` | `waiter` |
-| `cooker` | `cooker1` | `cooker` |
+| `adminIS` | `adminIS1` | `Admin123` |
+| `adminRes` | `adminRes1` | `Admin123` |
+| `waiter` | `waiter1` | `Waiter123` |
+| `cooker` | `cooker1` | `Cooker123` |

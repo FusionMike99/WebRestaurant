@@ -1,0 +1,50 @@
+@model SchedulePlacesEditDto
+@{
+    ViewData["Title"] = "Призначення столиків у розкладі";
+    var selectedPlaceIds = Model.SelectedPlaceIds.ToHashSet();
+}
+
+<h1 class="h3 mb-2">Призначення столиків у розкладі</h1>
+<p class="text-muted mb-3">
+    Дата роботи: <strong>@Model.WorkingDate.ToString("dd.MM.yyyy")</strong> &middot;
+    Офіціант: <strong>@Model.WaiterFullName</strong>
+</p>
+
+<form asp-action="EditSchedulePlaces" method="post">
+    <input type="hidden" name="scheduleId" value="@Model.ScheduleId" />
+
+    @if (Model.AllPlaces.Count == 0)
+    {
+        <div class="alert alert-warning" role="alert">
+            У системі немає доступних столиків.
+        </div>
+    }
+    else
+    {
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-2 mb-3">
+            @foreach (var place in Model.AllPlaces)
+            {
+                var isChecked = selectedPlaceIds.Contains(place.Id);
+                <div class="col">
+                    <div class="form-check border rounded p-3">
+                        <input class="form-check-input ms-0 me-2"
+                               type="checkbox"
+                               name="selectedPlaceIds"
+                               value="@place.Id"
+                               id="place_@place.Id"
+                               @(isChecked ? "checked" : null) />
+                        <label class="form-check-label" for="place_@place.Id">
+                            Столик №@place.Number
+                        </label>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Зберегти столики</button>
+        <a asp-action="Details" asp-route-id="@Model.ScheduleId" class="btn btn-outline-secondary">Деталі</a>
+        <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+    </div>
+</form>

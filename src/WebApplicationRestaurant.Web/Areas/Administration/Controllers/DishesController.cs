@@ -1,0 +1,155 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using WebApplicationRestaurant.Application.Common;
+using WebApplicationRestaurant.Application.DTOs;
+using WebApplicationRestaurant.Application.Services.Catalog;
+using WebApplicationRestaurant.Domain.Constants;
+using WebApplicationRestaurant.Domain.Entities;
+using WebApplicationRestaurant.Web.Extensions;
+
+namespace WebApplicationRestaurant.Web.Areas.Administration.Controllers;
+
+[Area("Administration")]
+[Authorize(Policy = AppPolicies.AdminIS)]
+public sealed class DishesController(
+    IDishService dishService,
+    ILookupService<Category> categoryService,
+    ILookupService<DishUnit> dishUnitService) : Controller
+{
+    [HttpGet]
+    public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
+        View(await dishService.GetPageAsync(page, PaginationHelper.DefaultPageSize, cancellationToken));
+
+    [HttpGet]
+    public async Task<IActionResult> Details(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var dish = await dishService.GetDetailsAsync(id.Value, cancellationToken);
+        return dish is null ? NotFound() : View(dish);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Create(CancellationToken cancellationToken)
+    {
+        await PopulateLookupsAsync(null, null, cancellationToken);
+        return View(new DishEditDto());
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Create(DishEditDto model, CancellationToken cancellationToken)
+    {
+        if (ModelState.IsValid)
+        {
+            var result = await dishService.CreateAsync(model, cancellationToken);
+            if (result.IsSuccess)
+            {
+                return RedirectToAction(nameof(EditRecipe), new { dishId = result.Value });
+            }
+
+            ModelState.AddResultErrors(result);
+        }
+
+        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        return View(model);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Edit(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var model = await dishService.GetForEditAsync(id.Value, cancellationToken);
+        if (model is null)
+        {
+            return NotFound();
+        }
+
+        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        return View(model);
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Edit(DishEditDto model, CancellationToken cancellationToken)
+    {
+        if (ModelState.IsValid)
+        {
+            var result = await dishService.UpdateAsync(model, cancellationToken);
+            if (result.Status == ResultStatus.NotFound)
+            {
+                return NotFound();
+            }
+
+            if (result.IsSuccess)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            ModelState.AddResultErrors(result);
+        }
+
+        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        return View(model);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> EditRecipe(int dishId, CancellationToken cancellationToken)
+    {
+        var model = await dishService.GetRecipeForEditAsync(dishId, cancellationToken);
+        return model is null ? NotFound() : View(model);
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> EditRecipe(DishRecipeEditDto model, CancellationToken cancellationToken)
+    {
+        var result = await dishService.UpdateRecipeAsync(model.DishId, model.Items, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (result.IsSuccess)
+        {
+            return RedirectToAction(nameof(Index));
+        }
+
+        ModelState.AddResultErrors(result);
+        var refreshed = await dishService.GetRecipeForEditAsync(model.DishId, cancellationToken);
+        return refreshed is null ? NotFound() : View(refreshed);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Delete(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var dish = await dishService.GetDetailsAsync(id.Value, cancellationToken);
+        return dish is null ? NotFound() : View(dish);
+    }
+
+    [HttpPost, ActionName("Delete")]
+    public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
+    {
+        await dishService.ArchiveOrDeleteAsync(id, cancellationToken);
+        return RedirectToAction(nameof(Index));
+    }
+
+    private async Task PopulateLookupsAsync(int? selectedCategoryId, int? selectedUnitId, CancellationToken cancellationToken)
+    {
+        var categories = await categoryService.GetAllActiveAsync(cancellationToken);
+        var units = await dishUnitService.GetAllActiveAsync(cancellationToken);
+
+        ViewData["CategoryId"] = new SelectList(categories, nameof(LookupItemDto.Id), nameof(LookupItemDto.Name), selectedCategoryId);
+        ViewData["DishUnitId"] = new SelectList(units, nameof(LookupItemDto.Id), nameof(LookupItemDto.Name), selectedUnitId);
+    }
+}
