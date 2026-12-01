@@ -1,0 +1,331 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using WebApplicationRestaurant.Application.Abstractions;
+using WebApplicationRestaurant.Application.Common;
+using WebApplicationRestaurant.Application.DTOs;
+using WebApplicationRestaurant.Application.Observability;
+using WebApplicationRestaurant.Domain.Entities;
+
+namespace WebApplicationRestaurant.Application.Services.Catalog;
+
+public interface IDishService
+{
+    Task<PagedResult<DishListItemDto>> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<DishDetailsDto?> GetDetailsAsync(int id, CancellationToken cancellationToken = default);
+    Task<DishEditDto?> GetForEditAsync(int id, CancellationToken cancellationToken = default);
+    Task<Result<int>> CreateAsync(DishEditDto dto, CancellationToken cancellationToken = default);
+    Task<Result> UpdateAsync(DishEditDto dto, CancellationToken cancellationToken = default);
+    Task<Result> ArchiveOrDeleteAsync(int id, CancellationToken cancellationToken = default);
+    Task<DishRecipeEditDto?> GetRecipeForEditAsync(int dishId, CancellationToken cancellationToken = default);
+    Task<Result> UpdateRecipeAsync(int dishId, IReadOnlyCollection<RecipeItemInputDto> items, CancellationToken cancellationToken = default);
+}
+
+public sealed class DishService(
+    IApplicationDbContext context,
+    ILogger<DishService> logger) : IDishService
+{
+    public async Task<PagedResult<DishListItemDto>> GetPageAsync(
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = context.Dishes
+            .AsNoTracking()
+            .Where(d => !d.IsArchived)
+            .OrderBy(d => d.Name);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .Skip((normalizedPage - 1) * normalizedSize)
+            .Take(normalizedSize)
+            .Select(d => new DishListItemDto(
+                d.Id,
+                d.Name,
+                d.Weight,
+                d.Cost,
+                d.Category.Name,
+                d.DishUnit.Name))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<DishListItemDto>(items, normalizedPage, normalizedSize, totalCount);
+    }
+
+    public async Task<DishDetailsDto?> GetDetailsAsync(int id, CancellationToken cancellationToken = default) =>
+        await context.Dishes
+            .AsNoTracking()
+            .Where(d => d.Id == id && !d.IsArchived)
+            .Select(d => new DishDetailsDto(
+                d.Id,
+                d.Name,
+                d.Weight,
+                d.Cost,
+                d.Category.Name,
+                d.DishUnit.Name,
+                d.RecipeItems
+                    .OrderBy(r => r.Ingredient.Name)
+                    .Select(r => new DishRecipeIngredientDto(
+                        r.IngredientId,
+                        r.Ingredient.Name,
+                        r.Ingredient.IngredientUnit.Name,
+                        r.Quantity))
+                    .ToList()))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<DishEditDto?> GetForEditAsync(int id, CancellationToken cancellationToken = default) =>
+        await context.Dishes
+            .AsNoTracking()
+            .Where(d => d.Id == id && !d.IsArchived)
+            .Select(d => new DishEditDto
+            {
+                Id = d.Id,
+                Name = d.Name,
+                Weight = d.Weight,
+                Cost = d.Cost,
+                CategoryId = d.CategoryId,
+                DishUnitId = d.DishUnitId
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<Result<int>> CreateAsync(DishEditDto dto, CancellationToken cancellationToken = default)
+    {
+        var validation = await ValidateDishAsync(dto, null, cancellationToken);
+        if (!validation.IsSuccess)
+        {
+            return Result<int>.ValidationError(validation.Errors);
+        }
+
+        var dish = new Dish
+        {
+            Name = dto.Name.Trim(),
+            Weight = dto.Weight,
+            Cost = dto.Cost,
+            CategoryId = dto.CategoryId,
+            DishUnitId = dto.DishUnitId,
+            IsArchived = false
+        };
+
+        context.Dishes.Add(dish);
+        await context.SaveChangesAsync(cancellationToken);
+
+        logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "created");
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", nameof(Dish)),
+            new KeyValuePair<string, object?>("action", "created"));
+
+        return Result<int>.Ok(dish.Id);
+    }
+
+    public async Task<Result> UpdateAsync(DishEditDto dto, CancellationToken cancellationToken = default)
+    {
+        var dish = await context.Dishes
+            .FirstOrDefaultAsync(d => d.Id == dto.Id && !d.IsArchived, cancellationToken);
+        if (dish is null)
+        {
+            return Result.NotFound();
+        }
+
+        var validation = await ValidateDishAsync(dto, dto.Id, cancellationToken);
+        if (!validation.IsSuccess)
+        {
+            return validation;
+        }
+
+        dish.Name = dto.Name.Trim();
+        dish.Weight = dto.Weight;
+        dish.Cost = dto.Cost;
+        dish.CategoryId = dto.CategoryId;
+        dish.DishUnitId = dto.DishUnitId;
+
+        await context.SaveChangesAsync(cancellationToken);
+
+        logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "updated");
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", nameof(Dish)),
+            new KeyValuePair<string, object?>("action", "updated"));
+
+        return Result.Ok();
+    }
+
+    public async Task<Result> ArchiveOrDeleteAsync(int id, CancellationToken cancellationToken = default)
+    {
+        var dish = await context.Dishes
+            .FirstOrDefaultAsync(d => d.Id == id && !d.IsArchived, cancellationToken);
+        if (dish is null)
+        {
+            return Result.NotFound();
+        }
+
+        var isOrdered = await context.OrderItems
+            .AsNoTracking()
+            .AnyAsync(oi => oi.DishId == id, cancellationToken);
+
+        if (isOrdered)
+        {
+            dish.IsArchived = true;
+        }
+        else
+        {
+            context.Dishes.Remove(dish);
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+
+        var op = isOrdered ? "archived" : "deleted";
+        logger.CatalogOperationCompleted(nameof(Dish), id, op);
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", nameof(Dish)),
+            new KeyValuePair<string, object?>("action", op));
+
+        return Result.Ok();
+    }
+
+    public async Task<DishRecipeEditDto?> GetRecipeForEditAsync(int dishId, CancellationToken cancellationToken = default)
+    {
+        var dish = await context.Dishes
+            .AsNoTracking()
+            .Where(d => d.Id == dishId && !d.IsArchived)
+            .Select(d => new
+            {
+                d.Id,
+                d.Name,
+                RecipeItems = d.RecipeItems.Select(r => new { r.IngredientId, r.Quantity }).ToList()
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (dish is null)
+        {
+            return null;
+        }
+
+        var existingByIngredient = dish.RecipeItems.ToDictionary(r => r.IngredientId, r => r.Quantity);
+
+        var allIngredients = await context.Ingredients
+            .AsNoTracking()
+            .Where(i => !i.IsArchived)
+            .OrderBy(i => i.Name)
+            .Select(i => new
+            {
+                i.Id,
+                i.Name,
+                UnitName = i.IngredientUnit.Name
+            })
+            .ToListAsync(cancellationToken);
+
+        return new DishRecipeEditDto
+        {
+            DishId = dish.Id,
+            DishName = dish.Name,
+            Items = allIngredients.Select(i => new RecipeItemInputDto
+            {
+                IngredientId = i.Id,
+                IngredientName = i.Name,
+                UnitName = i.UnitName,
+                IsSelected = existingByIngredient.ContainsKey(i.Id),
+                Quantity = existingByIngredient.TryGetValue(i.Id, out var qty) ? qty : 1m
+            }).ToList()
+        };
+    }
+
+    public async Task<Result> UpdateRecipeAsync(
+        int dishId,
+        IReadOnlyCollection<RecipeItemInputDto> items,
+        CancellationToken cancellationToken = default)
+    {
+        var dish = await context.Dishes
+            .Include(d => d.RecipeItems)
+            .FirstOrDefaultAsync(d => d.Id == dishId && !d.IsArchived, cancellationToken);
+        if (dish is null)
+        {
+            return Result.NotFound();
+        }
+
+        var selectedItems = items.Where(i => i.IsSelected).ToList();
+        if (selectedItems.Any(i => i.Quantity <= 0))
+        {
+            return Result.ValidationError("Кількість інгредієнта в рецепті має бути більшою за 0.");
+        }
+
+        var selectedIds = selectedItems.Select(i => i.IngredientId).Distinct().ToList();
+        var validIngredientIds = (await context.Ingredients
+            .AsNoTracking()
+            .Where(i => !i.IsArchived && selectedIds.Contains(i.Id))
+            .Select(i => i.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        var desiredMap = selectedItems
+            .Where(i => validIngredientIds.Contains(i.IngredientId))
+            .GroupBy(i => i.IngredientId)
+            .ToDictionary(g => g.Key, g => g.Last().Quantity);
+
+        dish.RecipeItems.RemoveAll(r => !desiredMap.ContainsKey(r.IngredientId));
+
+        foreach (var existing in dish.RecipeItems)
+        {
+            existing.Quantity = desiredMap[existing.IngredientId];
+        }
+
+        var existingIds = dish.RecipeItems.Select(r => r.IngredientId).ToHashSet();
+        foreach (var (ingredientId, quantity) in desiredMap)
+        {
+            if (!existingIds.Contains(ingredientId))
+            {
+                dish.RecipeItems.Add(new RecipeItem
+                {
+                    DishId = dish.Id,
+                    IngredientId = ingredientId,
+                    Quantity = quantity
+                });
+            }
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+
+        logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "recipe_updated");
+        RestaurantTelemetry.CatalogEvents.Add(1,
+            new KeyValuePair<string, object?>("entity", nameof(Dish)),
+            new KeyValuePair<string, object?>("action", "recipe_updated"));
+
+        return Result.Ok();
+    }
+
+    private async Task<Result> ValidateDishAsync(DishEditDto dto, int? excludeId, CancellationToken cancellationToken)
+    {
+        var errors = new List<string>();
+        var name = dto.Name.Trim();
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            errors.Add("Назва страви є обов'язковою.");
+        }
+
+        if (dto.Weight <= 0)
+        {
+            errors.Add("Вага має бути додатною.");
+        }
+
+        if (dto.Cost < 0)
+        {
+            errors.Add("Вартість не може бути від'ємною.");
+        }
+
+        if (!await context.Categories.AsNoTracking().AnyAsync(c => c.Id == dto.CategoryId && !c.IsArchived, cancellationToken))
+        {
+            errors.Add("Обрана категорія не існує.");
+        }
+
+        if (!await context.DishUnits.AsNoTracking().AnyAsync(u => u.Id == dto.DishUnitId && !u.IsArchived, cancellationToken))
+        {
+            errors.Add("Обрана одиниця виміру не існує.");
+        }
+
+        var duplicateExists = await context.Dishes.AsNoTracking()
+            .AnyAsync(d => d.Id != excludeId && d.Name.ToLower() == name.ToLower(), cancellationToken);
+        if (duplicateExists)
+        {
+            errors.Add($"Страва з назвою «{name}» вже існує.");
+        }
+
+        return errors.Count == 0 ? Result.Ok() : Result.ValidationError(errors);
+    }
+}

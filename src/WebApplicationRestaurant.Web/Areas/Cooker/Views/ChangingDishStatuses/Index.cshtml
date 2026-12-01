@@ -1,0 +1,63 @@
+@model PagedResult<KitchenDishItemDto>
+@{
+    ViewData["Title"] = "Черга приготування страв";
+}
+
+<h1 class="h3 mb-3">Черга приготування страв</h1>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Наразі немає страв, що очікують на приготування.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Замовлення</th>
+                    <th>Столик</th>
+                    <th>Страва</th>
+                    <th class="text-end">Кількість</th>
+                    <th>Статус</th>
+                    <th>Кухар</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">#@item.OrderId</td>
+                        <td>Столик №@item.TableNumber</td>
+                        <td class="fw-semibold">@item.DishName</td>
+                        <td class="text-end">@item.Count</td>
+                        <td>
+                            <span class="badge @item.Status.ToBadgeClass()">@item.Status.ToDisplayName()</span>
+                        </td>
+                        <td>@(string.IsNullOrWhiteSpace(item.CookerFullName) ? "Не призначено" : item.CookerFullName)</td>
+                        <td class="text-end text-nowrap">
+                            @if (item.NextStatus is not null)
+                            {
+                                <form asp-action="ChangeStatus" method="post" class="d-inline">
+                                    <input type="hidden" name="orderId" value="@item.OrderId" />
+                                    <input type="hidden" name="dishId" value="@item.DishId" />
+                                    <input type="hidden" name="targetStatus" value="@item.NextStatus.Value" />
+                                    <button type="submit" class="btn btn-primary btn-sm">@item.NextStatus.Value.ToActionLabel()</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <span class="text-muted small">—</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model="new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount }" />
+}

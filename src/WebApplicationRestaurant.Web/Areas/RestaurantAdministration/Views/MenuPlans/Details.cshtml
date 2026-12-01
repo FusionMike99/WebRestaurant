@@ -1,0 +1,58 @@
+@model MenuPlanDetailsDto
+@{
+    ViewData["Title"] = "Деталі плану меню";
+}
+
+<h1 class="h3 mb-3">Деталі плану меню</h1>
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Дата початку плану</dt>
+    <dd class="col-sm-9">@Model.PlanStartDate.ToString("dd.MM.yyyy")</dd>
+
+    <dt class="col-sm-3">Дата закінчення плану</dt>
+    <dd class="col-sm-9">@Model.PlanEndDate.ToString("dd.MM.yyyy")</dd>
+
+    <dt class="col-sm-3">Кількість страв</dt>
+    <dd class="col-sm-9"><span class="badge bg-secondary">@Model.Dishes.Count</span></dd>
+</dl>
+
+<h2 class="h5 mb-3">Страви у плані меню</h2>
+
+@if (Model.Dishes.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        До цього плану меню ще не додано жодної страви.
+    </div>
+}
+else
+{
+    <div class="table-responsive mb-4">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Назва</th>
+                    <th>Категорія</th>
+                    <th>Вага</th>
+                    <th class="text-end">Вартість</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var dish in Model.Dishes)
+                {
+                    <tr>
+                        <td>@dish.Name</td>
+                        <td>@dish.CategoryName</td>
+                        <td>@dish.Weight.ToString("0.###") @dish.DishUnitName</td>
+                        <td class="text-end">@dish.Cost.ToString("N2") грн</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<div class="d-flex flex-wrap gap-2">
+    <a asp-action="EditMenuDishes" asp-route-menuId="@Model.Id" class="btn btn-primary">Редагувати страви</a>
+    <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Редагувати дати</a>
+    <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+</div>

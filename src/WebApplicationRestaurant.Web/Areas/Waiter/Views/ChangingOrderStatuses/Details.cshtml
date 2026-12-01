@@ -1,0 +1,89 @@
+@model OrderDetailsDto
+@{
+    ViewData["Title"] = $"Замовлення #{Model.Id}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Замовлення #@Model.Id</h1>
+    <span class="badge fs-6 @Model.Status.ToBadgeClass()">@Model.Status.ToDisplayName()</span>
+</div>
+
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger" role="alert"></div>
+}
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Столик</dt>
+    <dd class="col-sm-9">Столик №@Model.TableNumber</dd>
+
+    <dt class="col-sm-3">Офіціант</dt>
+    <dd class="col-sm-9">@Model.WaiterFullName</dd>
+
+    <dt class="col-sm-3">Час створення</dt>
+    <dd class="col-sm-9">@Model.CreateTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</dd>
+
+    <dt class="col-sm-3">Час закриття</dt>
+    <dd class="col-sm-9">
+        @if (Model.FinishTime is not null)
+        {
+            @Model.FinishTime.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+        }
+        else
+        {
+            <span class="text-muted">Ще не закрито</span>
+        }
+    </dd>
+
+    <dt class="col-sm-3">Загальна сума</dt>
+    <dd class="col-sm-9 fw-bold">@Model.Amount.ToString("N2") грн</dd>
+</dl>
+
+<h2 class="h5 mb-3">Страви у замовленні</h2>
+
+<div class="table-responsive mb-4">
+    <table class="table table-striped table-hover align-middle">
+        <thead>
+            <tr>
+                <th>Страва</th>
+                <th class="text-end">Кількість</th>
+                <th class="text-end">Ціна за одиницю</th>
+                <th class="text-end">Сума</th>
+                <th>Статус приготування</th>
+                <th>Кухар</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in Model.Items)
+            {
+                <tr>
+                    <td class="fw-semibold">@item.DishName</td>
+                    <td class="text-end">@item.Count</td>
+                    <td class="text-end">@item.UnitPrice.ToString("N2") грн</td>
+                    <td class="text-end fw-semibold">@item.LineTotal.ToString("N2") грн</td>
+                    <td>
+                        <span class="badge @item.Status.ToBadgeClass()">@item.Status.ToDisplayName()</span>
+                    </td>
+                    <td>@(string.IsNullOrWhiteSpace(item.CookerFullName) ? "Не призначено" : item.CookerFullName)</td>
+                </tr>
+            }
+        </tbody>
+        <tfoot>
+            <tr class="table-light">
+                <td colspan="3" class="text-end fw-bold">Разом:</td>
+                <td class="text-end fw-bold">@Model.Amount.ToString("N2") грн</td>
+                <td colspan="2"></td>
+            </tr>
+        </tfoot>
+    </table>
+</div>
+
+<div class="d-flex flex-wrap gap-2">
+    @if (Model.Status == CustomerOrderStatus.Open)
+    {
+        <form asp-action="CloseOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
+            <button type="submit" class="btn btn-success">Закрити замовлення</button>
+        </form>
+    }
+    <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+</div>

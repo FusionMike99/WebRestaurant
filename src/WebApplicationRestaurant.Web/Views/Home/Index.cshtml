@@ -1,0 +1,36 @@
+@model HomeIndexViewModel
+@{
+    ViewData["Title"] = "Головна сторінка";
+}
+
+<div class="text-center mb-4">
+    <h1 class="display-6">Система управління роботою ресторану</h1>
+    <p class="text-muted">Оберіть потрібний розділ відповідно до ваших прав доступу:</p>
+</div>
+
+<div class="row g-4 justify-content-center">
+    @if (Model.IsAdminIS)
+    {
+        <div class="col-md-6 col-lg-5">
+            <partial name="AdministrationLinks" />
+        </div>
+    }
+    @if (Model.IsAdminRes)
+    {
+        <div class="col-md-6 col-lg-5">
+            <partial name="RestaurantAdministrationLinks" />
+        </div>
+    }
+    @if (Model.IsCooker)
+    {
+        <div class="col-md-6 col-lg-5">
+            <partial name="CookerLinks" />
+        </div>
+    }
+    @if (Model.IsWaiter)
+    {
+        <div class="col-md-6 col-lg-5">
+            <partial name="WaiterLinks" model="Model.WaiterTodayPlaces" />
+        </div>
+    }
+</div>

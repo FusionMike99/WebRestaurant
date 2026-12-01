@@ -1,0 +1,73 @@
+@model OrderCheckoutViewModel
+@{
+    ViewData["Title"] = "Підтвердження замовлення";
+}
+
+<h1 class="h3 mb-3">Підтвердження замовлення</h1>
+
+<h2 class="h5 mb-3">Обрані страви</h2>
+
+@if (Model.CartItems.Count == 0)
+{
+    <div class="alert alert-warning" role="alert">
+        Кошик порожній.
+    </div>
+}
+else
+{
+    <div class="table-responsive mb-4">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Страва</th>
+                    <th class="text-end">Ціна за одиницю</th>
+                    <th class="text-end">Кількість</th>
+                    <th class="text-end">Сума</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.CartItems)
+                {
+                    <tr>
+                        <td>@item.DishName</td>
+                        <td class="text-end">@item.UnitPrice.ToString("N2") грн</td>
+                        <td class="text-end">@item.Quantity</td>
+                        <td class="text-end">@item.LineTotal.ToString("N2") грн</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr class="table-light">
+                    <td colspan="3" class="text-end fw-bold">Разом до сплати:</td>
+                    <td class="text-end fw-bold">@Model.TotalAmount.ToString("N2") грн</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+}
+
+<div class="row">
+    <div class="col-md-6">
+        <form asp-action="Create" method="post">
+            <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+
+            <div class="mb-3">
+                <label asp-for="PlaceId" class="form-label"></label>
+                <select asp-for="PlaceId" asp-items="ViewBag.PlaceId" class="form-select">
+                    <option value="">-- Оберіть столик --</option>
+                </select>
+                <span asp-validation-for="PlaceId" class="text-danger"></span>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-success">Підтвердити замовлення</button>
+                <a asp-action="GoToCart" class="btn btn-outline-secondary">Повернутися до кошика</a>
+                <a asp-action="Index" class="btn btn-secondary">До меню</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

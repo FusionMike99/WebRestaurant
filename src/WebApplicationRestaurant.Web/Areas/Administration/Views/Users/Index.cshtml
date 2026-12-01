@@ -1,0 +1,70 @@
+@model PagedResult<UserListItemDto>
+@{
+    ViewData["Title"] = "Користувачі";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Користувачі</h1>
+    <div class="d-flex gap-2">
+        <a asp-controller="Roles" asp-action="Index" class="btn btn-outline-secondary">Управління ролями</a>
+        <a asp-action="Create" class="btn btn-primary">Додати користувача</a>
+    </div>
+</div>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Користувачів поки немає.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead class="table-light">
+                <tr>
+                    <th>Логін</th>
+                    <th>Email</th>
+                    <th>Ім'я</th>
+                    <th>Прізвище</th>
+                    <th>Ролі</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var user in Model.Items)
+                {
+                    <tr>
+                        <td>@user.UserName</td>
+                        <td>@user.Email</td>
+                        <td>@user.Name</td>
+                        <td>@user.Surname</td>
+                        <td>
+                            @if (user.Roles.Count == 0)
+                            {
+                                <span class="text-muted small">Без ролей</span>
+                            }
+                            else
+                            {
+                                @foreach (var role in user.Roles)
+                                {
+                                    <span class="badge bg-secondary me-1">@role</span>
+                                }
+                            }
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <a asp-action="Edit" asp-route-id="@user.Id" class="btn btn-sm btn-outline-primary">Редагувати</a>
+                            <a asp-controller="Roles" asp-action="Edit" asp-route-userId="@user.Id" class="btn btn-sm btn-outline-secondary">Ролі</a>
+                            <a asp-action="ChangePassword" asp-route-id="@user.Id" class="btn btn-sm btn-outline-warning">Змінити пароль</a>
+                            <form asp-action="Delete" asp-route-id="@user.Id" method="post" class="d-inline">
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Видалити</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model="new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount }" />
+}

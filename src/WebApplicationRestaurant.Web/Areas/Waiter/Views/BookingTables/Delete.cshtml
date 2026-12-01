@@ -1,0 +1,28 @@
+@model PlaceDetailsDto
+@{
+    ViewData["Title"] = $"Видалення столика №{Model.Number}";
+    var activeCount = Model.Reservations.Count(r => r.IsActive);
+}
+
+<h1 class="h3 mb-3">Видалення столика №@Model.Number</h1>
+
+<div class="alert alert-warning" role="alert">
+    Ви впевнені, що хочете видалити цей столик?
+</div>
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Номер столика</dt>
+    <dd class="col-sm-9">Столик №@Model.Number</dd>
+
+    <dt class="col-sm-3">Активних бронювань</dt>
+    <dd class="col-sm-9"><span class="badge bg-secondary">@activeCount</span></dd>
+
+    <dt class="col-sm-3">Усього бронювань</dt>
+    <dd class="col-sm-9">@Model.Reservations.Count</dd>
+</dl>
+
+<form asp-action="Delete" method="post" class="d-flex gap-2">
+    <input type="hidden" name="id" value="@Model.Id" />
+    <button type="submit" class="btn btn-danger">Видалити</button>
+    <a asp-action="Index" class="btn btn-secondary">Скасувати</a>
+</form>

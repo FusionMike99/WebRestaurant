@@ -1,0 +1,37 @@
+@model ScheduleDetailsDto
+@{
+    ViewData["Title"] = "Деталі розкладу";
+}
+
+<h1 class="h3 mb-3">Деталі розкладу</h1>
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Дата роботи</dt>
+    <dd class="col-sm-9">@Model.WorkingDate.ToString("dd.MM.yyyy")</dd>
+
+    <dt class="col-sm-3">Офіціант</dt>
+    <dd class="col-sm-9">@Model.WaiterFullName</dd>
+
+    <dt class="col-sm-3">Призначені столики</dt>
+    <dd class="col-sm-9">
+        @if (Model.Places.Count == 0)
+        {
+            <span class="text-muted">Столики не призначено</span>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var place in Model.Places)
+                {
+                    <span class="badge bg-primary">Столик №@place.Number</span>
+                }
+            </div>
+        }
+    </dd>
+</dl>
+
+<div class="d-flex flex-wrap gap-2">
+    <a asp-action="EditSchedulePlaces" asp-route-scheduleId="@Model.Id" class="btn btn-primary">Редагувати столики</a>
+    <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Редагувати розклад</a>
+    <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+</div>

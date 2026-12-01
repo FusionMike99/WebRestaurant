@@ -1,0 +1,51 @@
+@model IReadOnlyList<DishListItemDto>
+@{
+    ViewData["Title"] = "Оформлення замовлення — Меню на сьогодні";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Меню на сьогодні</h1>
+    <div class="d-flex gap-2">
+        <a asp-action="GoToCart" class="btn btn-outline-primary">Кошик</a>
+        <a asp-action="GoToOrder" class="btn btn-success">Перейти до оформлення</a>
+    </div>
+</div>
+
+@if (Model.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        На сьогодні немає активного плану меню або доступних страв.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Назва страви</th>
+                    <th>Категорія</th>
+                    <th>Вага</th>
+                    <th class="text-end">Вартість</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model)
+                {
+                    <tr>
+                        <td class="fw-semibold">@item.Name</td>
+                        <td>@item.CategoryName</td>
+                        <td>@item.Weight.ToString("0.###") @item.DishUnitName</td>
+                        <td class="text-end">@item.Cost.ToString("N2") грн</td>
+                        <td class="text-end">
+                            <form asp-action="AddToCart" asp-route-id="@item.Id" method="post" class="d-inline">
+                                <button type="submit" class="btn btn-primary btn-sm">Додати до кошика</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

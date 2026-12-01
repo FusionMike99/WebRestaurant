@@ -1,0 +1,51 @@
+@model PagedResult<MenuPlanListItemDto>
+@{
+    ViewData["Title"] = "Плани меню";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Плани меню</h1>
+    <a asp-action="Create" class="btn btn-primary">Створити план меню</a>
+</div>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Плани меню ще не створено.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Дата початку</th>
+                    <th>Дата закінчення</th>
+                    <th>Кількість страв</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td>@item.PlanStartDate.ToString("dd.MM.yyyy")</td>
+                        <td>@item.PlanEndDate.ToString("dd.MM.yyyy")</td>
+                        <td>
+                            <span class="badge bg-secondary">@item.DishesCount</span>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <a asp-action="EditMenuDishes" asp-route-menuId="@item.Id" class="btn btn-outline-primary btn-sm">Страви</a>
+                            <a asp-action="Details" asp-route-id="@item.Id" class="btn btn-outline-info btn-sm">Деталі</a>
+                            <a asp-action="Edit" asp-route-id="@item.Id" class="btn btn-outline-secondary btn-sm">Редагувати</a>
+                            <a asp-action="Delete" asp-route-id="@item.Id" class="btn btn-outline-danger btn-sm">Видалити</a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model="new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount }" />
+}

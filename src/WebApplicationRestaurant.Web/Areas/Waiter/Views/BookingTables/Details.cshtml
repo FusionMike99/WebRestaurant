@@ -1,0 +1,72 @@
+@model PlaceDetailsDto
+@{
+    ViewData["Title"] = $"Столик №{Model.Number} — Бронювання";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Столик №@Model.Number</h1>
+    <div class="d-flex gap-2">
+        <a asp-action="BookTable" asp-route-id="@Model.Id" class="btn btn-primary">Забронювати столик</a>
+        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Редагувати</a>
+        <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
+    </div>
+</div>
+
+<h2 class="h5 mb-3">Список бронювань</h2>
+
+@if (Model.Reservations.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Для цього столика бронювань ще немає.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Ім'я гостя</th>
+                    <th>Час бронювання</th>
+                    <th>Створено</th>
+                    <th>Статус</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var reservation in Model.Reservations)
+                {
+                    <tr>
+                        <td>@reservation.ReserverName</td>
+                        <td>@reservation.ReserveTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>@reservation.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            @if (reservation.IsActive)
+                            {
+                                <span class="badge bg-success">Активне</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-secondary">Скасовано</span>
+                            }
+                        </td>
+                        <td class="text-end">
+                            @if (reservation.IsActive)
+                            {
+                                <form asp-action="CancelReservation" method="post" class="d-inline">
+                                    <input type="hidden" name="reservationId" value="@reservation.Id" />
+                                    <input type="hidden" name="placeId" value="@Model.Id" />
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">Скасувати бронювання</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <span class="text-muted small">—</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

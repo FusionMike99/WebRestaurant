@@ -1,0 +1,51 @@
+@model PagedResult<IngredientListItemDto>
+@{
+    ViewData["Title"] = "Замовлення інгредієнтів";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Замовлення інгредієнтів</h1>
+    <div class="d-flex gap-2">
+        <a asp-action="GoToCart" class="btn btn-outline-primary">Кошик інгредієнтів</a>
+        <a asp-action="GoToOrder" class="btn btn-success">Оформити замовлення</a>
+    </div>
+</div>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Список інгредієнтів порожній.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Назва інгредієнта</th>
+                    <th>Наявна кількість</th>
+                    <th>Дата доставки</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">@item.Name</td>
+                        <td>@item.Count.ToString("0.###") @item.IngredientUnitName</td>
+                        <td>@item.DeliveryDate.ToString("dd.MM.yyyy")</td>
+                        <td class="text-end">
+                            <form asp-action="AddToCart" asp-route-id="@item.Id" method="post" class="d-inline">
+                                <button type="submit" class="btn btn-primary btn-sm">Додати до кошика</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model="new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount }" />
+}

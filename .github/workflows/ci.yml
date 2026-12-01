@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, test, staging, main]
+  pull_request:
+    branches: [develop, test, staging, main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore WebApplicationRestaurant.sln
+
+      - name: Build solution
+        run: dotnet build WebApplicationRestaurant.sln --configuration Release --no-restore
+
+      - name: Run unit & integration tests
+        run: dotnet test WebApplicationRestaurant.sln --configuration Release --no-build --verbosity normal

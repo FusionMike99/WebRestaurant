@@ -1,0 +1,65 @@
+@model PagedResult<OrderListItemDto>
+@{
+    ViewData["Title"] = "Мої замовлення";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Мої замовлення</h1>
+    <a asp-controller="Ordering" asp-action="Index" class="btn btn-primary">Нове замовлення</a>
+</div>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Замовлень ще немає.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>№</th>
+                    <th>Столик</th>
+                    <th>Час створення</th>
+                    <th>Час закриття</th>
+                    <th class="text-end">Позицій</th>
+                    <th class="text-end">Сума</th>
+                    <th>Статус</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">#@item.Id</td>
+                        <td>Столик №@item.TableNumber</td>
+                        <td>@item.CreateTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            @if (item.FinishTime is not null)
+                            {
+                                @item.FinishTime.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                            }
+                            else
+                            {
+                                <span class="text-muted">—</span>
+                            }
+                        </td>
+                        <td class="text-end">@item.ItemsCount</td>
+                        <td class="text-end fw-semibold">@item.Amount.ToString("N2") грн</td>
+                        <td>
+                            <span class="badge @item.Status.ToBadgeClass()">@item.Status.ToDisplayName()</span>
+                        </td>
+                        <td class="text-end">
+                            <a asp-action="Details" asp-route-id="@item.Id" class="btn btn-outline-info btn-sm">Деталі</a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model="new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount }" />
+}

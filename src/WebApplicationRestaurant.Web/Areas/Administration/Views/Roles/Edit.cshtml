@@ -1,0 +1,51 @@
+@model UserRolesEditDto
+@{
+    ViewData["Title"] = $"Ролі користувача: {Model.UserName}";
+}
+
+<h1 class="h3 mb-3">Зміна ролей для користувача @Model.UserName</h1>
+
+@if (!string.IsNullOrWhiteSpace(Model.UserEmail))
+{
+    <p class="text-muted mb-3">Email: @Model.UserEmail</p>
+}
+
+<div class="row">
+    <div class="col-md-6">
+        <form asp-action="Edit" method="post">
+            <input type="hidden" name="userId" value="@Model.UserId" />
+
+            @if (Model.AllRoles.Count == 0)
+            {
+                <div class="alert alert-info" role="alert">
+                    У системі ще немає створених ролей.
+                </div>
+            }
+            else
+            {
+                <div class="mb-3">
+                    @for (var i = 0; i < Model.AllRoles.Count; i++)
+                    {
+                        var role = Model.AllRoles[i];
+                        var isChecked = Model.SelectedRoles.Contains(role, StringComparer.OrdinalIgnoreCase);
+                        var checkboxId = $"role_{i}";
+                        <div class="form-check mb-2">
+                            <input class="form-check-input"
+                                   type="checkbox"
+                                   name="selectedRoles"
+                                   value="@role"
+                                   id="@checkboxId"
+                                   checked="@isChecked" />
+                            <label class="form-check-label" for="@checkboxId">@role</label>
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a asp-controller="Users" asp-action="Index" class="btn btn-outline-secondary">Назад до користувачів</a>
+            </div>
+        </form>
+    </div>
+</div>

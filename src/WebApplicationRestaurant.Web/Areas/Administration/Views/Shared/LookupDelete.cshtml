@@ -1,0 +1,24 @@
+@model LookupEditDto
+@{
+    var entityTitle = ViewData["EntityTitle"] as string ?? "Довідник";
+    ViewData["Title"] = $"Видалення: {entityTitle}";
+}
+
+<h1 class="h3 mb-3">Видалення: @entityTitle</h1>
+
+<div class="alert alert-warning" role="alert">
+    Ви впевнені, що бажаєте видалити або архівувати цей запис?
+</div>
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Назва</dt>
+    <dd class="col-sm-9">@Model.Name</dd>
+</dl>
+
+<form asp-action="Delete" asp-route-id="@Model.Id" method="post">
+    <input type="hidden" asp-for="Id" />
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-danger">Видалити</button>
+        <a asp-action="Index" class="btn btn-outline-secondary">Скасувати</a>
+    </div>
+</form>

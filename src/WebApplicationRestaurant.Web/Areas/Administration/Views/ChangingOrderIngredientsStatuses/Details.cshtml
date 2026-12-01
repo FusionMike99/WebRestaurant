@@ -1,0 +1,70 @@
+@model IngredientOrderDetailsDto
+@{
+    ViewData["Title"] = $"Замовлення інгредієнтів №{Model.Id}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Замовлення інгредієнтів №@Model.Id</h1>
+    <div class="d-flex gap-2">
+        @if (Model.Status == IngredientOrderStatus.Open)
+        {
+            <form asp-action="CloseOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
+                <button type="submit" class="btn btn-success">Закрити та поповнити склад</button>
+            </form>
+        }
+        <a asp-action="Index" class="btn btn-outline-secondary">Назад до списку</a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <dl class="row mb-0">
+            <dt class="col-sm-3">Статус</dt>
+            <dd class="col-sm-9">
+                <span class="badge @Model.Status.ToBadgeClass()">@Model.Status.ToDisplayName()</span>
+            </dd>
+
+            <dt class="col-sm-3">Дата створення</dt>
+            <dd class="col-sm-9">@Model.CreateDate.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</dd>
+
+            <dt class="col-sm-3">Бажана дата доставки</dt>
+            <dd class="col-sm-9">@Model.OrderDate.ToString("dd.MM.yyyy")</dd>
+
+            <dt class="col-sm-3">Кухар</dt>
+            <dd class="col-sm-9">@Model.CookerFullName</dd>
+        </dl>
+    </div>
+</div>
+
+<h2 class="h5 mb-3">Позиції замовлення</h2>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        У цьому замовленні немає позицій.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead class="table-light">
+                <tr>
+                    <th>Інгредієнт</th>
+                    <th>Кількість</th>
+                    <th>Одиниця виміру</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td>@item.IngredientName</td>
+                        <td>@item.Count.ToString("0.###")</td>
+                        <td>@item.UnitName</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

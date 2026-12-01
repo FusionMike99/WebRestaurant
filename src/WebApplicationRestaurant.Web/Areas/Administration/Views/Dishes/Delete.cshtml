@@ -1,0 +1,36 @@
+@model DishDetailsDto
+@{
+    ViewData["Title"] = $"Видалення страви: {Model.Name}";
+}
+
+<h1 class="h3 mb-3">Видалення страви</h1>
+
+<div class="alert alert-warning" role="alert">
+    Ви впевнені, що бажаєте видалити або архівувати цю страву?
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <dl class="row mb-0">
+            <dt class="col-sm-3">Назва</dt>
+            <dd class="col-sm-9">@Model.Name</dd>
+
+            <dt class="col-sm-3">Категорія</dt>
+            <dd class="col-sm-9">@Model.CategoryName</dd>
+
+            <dt class="col-sm-3">Вага</dt>
+            <dd class="col-sm-9">@Model.Weight.ToString("0.###") @Model.DishUnitName</dd>
+
+            <dt class="col-sm-3">Вартість</dt>
+            <dd class="col-sm-9">@Model.Cost.ToString("0.00") грн</dd>
+        </dl>
+    </div>
+</div>
+
+<form asp-action="Delete" asp-route-id="@Model.Id" method="post">
+    <input type="hidden" name="id" value="@Model.Id" />
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-danger">Видалити</button>
+        <a asp-action="Index" class="btn btn-outline-secondary">Скасувати</a>
+    </div>
+</form>

@@ -1,0 +1,50 @@
+@model IngredientEditDto
+@{
+    ViewData["Title"] = $"Редагування інгредієнта: {Model.Name}";
+}
+
+<h1 class="h3 mb-3">Редагування інгредієнта</h1>
+
+<div class="row">
+    <div class="col-md-6">
+        <form asp-action="Edit" method="post">
+            <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+            <input type="hidden" asp-for="Id" />
+
+            <div class="mb-3">
+                <label asp-for="Name" class="form-label"></label>
+                <input asp-for="Name" class="form-control" />
+                <span asp-validation-for="Name" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="Count" class="form-label"></label>
+                <input asp-for="Count" class="form-control" type="number" step="0.001" min="0" />
+                <span asp-validation-for="Count" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="IngredientUnitId" class="form-label"></label>
+                <select asp-for="IngredientUnitId" asp-items="ViewBag.IngredientUnitId" class="form-select">
+                    <option value="">-- Оберіть одиницю виміру --</option>
+                </select>
+                <span asp-validation-for="IngredientUnitId" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="DeliveryDate" class="form-label"></label>
+                <input asp-for="DeliveryDate" asp-format="{0:yyyy-MM-dd}" class="form-control" type="date" />
+                <span asp-validation-for="DeliveryDate" class="text-danger"></span>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a asp-action="Index" class="btn btn-outline-secondary">Назад до списку</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}
