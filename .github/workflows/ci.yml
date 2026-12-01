@@ -20,10 +20,95 @@ jobs:
           dotnet-version: "11.0.x"
 
       - name: Restore dependencies
-        run: dotnet restore WebApplicationRestaurant.sln
+        run: dotnet restore WebApplicationRestaurant.slnx
 
       - name: Build solution
-        run: dotnet build WebApplicationRestaurant.sln --configuration Release --no-restore
+        run: dotnet build WebApplicationRestaurant.slnx --configuration Release --no-restore
 
-      - name: Run unit & integration tests
-        run: dotnet test WebApplicationRestaurant.sln --configuration Release --no-build --verbosity normal
+      - name: Run unit & integration tests (TRX + Cobertura coverage)
+        run: >-
+          dotnet test
+          --solution WebApplicationRestaurant.slnx
+          --configuration Release
+          --no-build
+          --max-parallel-test-modules 1
+          --report-trx
+          --coverage
+          --coverage-output-format cobertura
+          --coverage-settings CodeCoverage.xml
+          --results-directory TestResults
+
+      - name: Write test & coverage summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          def parse_trx(path):
+              tree = ET.parse(path)
+              root = tree.getroot()
+              ns = {"t": root.tag.split("}")[0].strip("{")} if "}" in root.tag else {}
+              counters = root.find(".//t:Counters" if ns else ".//Counters", ns)
+              if counters is None:
+                  return None
+              total = int(counters.attrib.get("total", 0))
+              passed = int(counters.attrib.get("passed", 0))
+              failed = int(counters.attrib.get("failed", 0)) + int(counters.attrib.get("error", 0))
+              skipped = total - passed - failed
+              return total, passed, failed, skipped
+
+          suite_trx_files = sorted(glob.glob("TestResults/*.trx"))
+          merged_trx = sorted(glob.glob("TestResults/merged/*.trx"))
+          cobertura_files = sorted(glob.glob("TestResults/merged/*.cobertura.xml")) or sorted(glob.glob("TestResults/*.cobertura.xml"))
+
+          if not (suite_trx_files or merged_trx or cobertura_files):
+              raise SystemExit(0)
+
+          print("## Test & Coverage Summary\n")
+          if suite_trx_files or merged_trx:
+              print("### Test Results\n")
+              print("| Suite | Total | Passed | Failed | Skipped |")
+              print("| :--- | ---: | ---: | ---: | ---: |")
+
+          for path in suite_trx_files:
+              stats = parse_trx(path)
+              if stats:
+                  suite_name = os.path.basename(path).split("_net")[0]
+                  total, passed, failed, skipped = stats
+                  print(f"| `{suite_name}` | {total} | {passed} | {failed} | {skipped} |")
+
+          if merged_trx:
+              stats = parse_trx(merged_trx[0])
+              if stats:
+                  total, passed, failed, skipped = stats
+                  print(f"| **Total** | **{total}** | **{passed}** | **{failed}** | **{skipped}** |")
+
+          if cobertura_files:
+              print("\n### Code Coverage (Cobertura)\n")
+              print("| Assembly | Line Coverage | Branch Coverage |")
+              print("| :--- | ---: | ---: |")
+              root = ET.parse(cobertura_files[0]).getroot()
+              for pkg in sorted(root.findall("./packages/package"), key=lambda p: p.attrib.get("name", "")):
+                  name = pkg.attrib.get("name", "")
+                  line_rate = float(pkg.attrib.get("line-rate", 0.0)) * 100
+                  branch_rate = float(pkg.attrib.get("branch-rate", 0.0)) * 100
+                  print(f"| `{name}` | {line_rate:.1f}% | {branch_rate:.1f}% |")
+              total_line = float(root.attrib.get("line-rate", 0.0)) * 100
+              total_branch = float(root.attrib.get("branch-rate", 0.0)) * 100
+              lines_cov = root.attrib.get("lines-covered", "0")
+              lines_val = root.attrib.get("lines-valid", "0")
+              branches_cov = root.attrib.get("branches-covered", "0")
+              branches_val = root.attrib.get("branches-valid", "0")
+              print(f"| **Total** | **{total_line:.1f}%** ({lines_cov}/{lines_val}) | **{total_branch:.1f}%** ({branches_cov}/{branches_val}) |")
+          PY
+
+      - name: Upload test & coverage artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-and-coverage
+          path: TestResults
+          if-no-files-found: warn

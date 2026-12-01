@@ -1,13 +1,12 @@
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Domain.Enums;
-using Xunit;
 
 namespace WebApplicationRestaurant.UnitTests.Domain;
 
 public sealed class DomainEntitiesTests
 {
-    [Fact]
-    public void Order_RecalculateAmount_SumsUnitPriceTimesCountWithDecimalPrecision()
+    [Test]
+    public async Task Order_RecalculateAmount_SumsUnitPriceTimesCountWithDecimalPrecision()
     {
         var order = new Order
         {
@@ -20,11 +19,11 @@ public sealed class DomainEntitiesTests
 
         order.RecalculateAmount();
 
-        Assert.Equal(400.97m, order.Amount);
+        await Assert.That(order.Amount).IsEqualTo(400.97m);
     }
 
-    [Fact]
-    public void Order_TryClose_RejectsWhenUnreadyItemsExist()
+    [Test]
+    public async Task Order_TryClose_RejectsWhenUnreadyItemsExist()
     {
         var order = new Order
         {
@@ -38,70 +37,111 @@ public sealed class DomainEntitiesTests
 
         var closed = order.TryClose(DateTimeOffset.UtcNow);
 
-        Assert.False(closed);
-        Assert.Equal(1, order.CountUnreadyItems());
-        Assert.Equal(CustomerOrderStatus.Open, order.Status);
-        Assert.Null(order.FinishTime);
+        using (Assert.Multiple())
+        {
+            await Assert.That(closed).IsFalse();
+            await Assert.That(order.CountUnreadyItems()).IsEqualTo(1);
+            await Assert.That(order.Status).IsEqualTo(CustomerOrderStatus.Open);
+            await Assert.That(order.FinishTime).IsNull();
+        }
     }
 
-    [Fact]
-    public void Order_TryClose_SucceedsWhenAllReadyAndRejectsSecondClose()
+    [Test]
+    public async Task Order_TryClose_SucceedsWhenAllReady()
     {
         var closedAt = new DateTimeOffset(2026, 11, 30, 18, 0, 0, TimeSpan.Zero);
         var order = new Order
         {
             Status = CustomerOrderStatus.Open,
-            Items =
-            [
-                new OrderItem { DishId = 1, Status = DishPreparationStatus.Ready }
-            ]
+            Items = [new OrderItem { DishId = 1, Status = DishPreparationStatus.Ready }]
         };
 
-        Assert.True(order.TryClose(closedAt));
-        Assert.Equal(CustomerOrderStatus.Closed, order.Status);
-        Assert.Equal(closedAt, order.FinishTime);
+        var closed = order.TryClose(closedAt);
 
-        Assert.False(order.TryClose(closedAt.AddMinutes(5)));
-        Assert.Equal(closedAt, order.FinishTime);
+        using (Assert.Multiple())
+        {
+            await Assert.That(closed).IsTrue();
+            await Assert.That(order.Status).IsEqualTo(CustomerOrderStatus.Closed);
+            await Assert.That(order.FinishTime).IsEqualTo(closedAt);
+        }
     }
 
-    [Theory]
-    [InlineData(DishPreparationStatus.Awaiting, DishPreparationStatus.Accepted, true)]
-    [InlineData(DishPreparationStatus.Accepted, DishPreparationStatus.Ready, true)]
-    [InlineData(DishPreparationStatus.Awaiting, DishPreparationStatus.Ready, false)]
-    [InlineData(DishPreparationStatus.Ready, DishPreparationStatus.Accepted, false)]
-    [InlineData(DishPreparationStatus.Ready, DishPreparationStatus.Awaiting, false)]
-    [InlineData(DishPreparationStatus.Accepted, DishPreparationStatus.Awaiting, false)]
-    public void DishPreparationStatusTransitions_EnforcesStateMachine(
+    [Test]
+    public async Task Order_TryClose_RejectsSecondCloseAndPreservesOriginalFinishTime()
+    {
+        var closedAt = new DateTimeOffset(2026, 11, 30, 18, 0, 0, TimeSpan.Zero);
+        var order = new Order
+        {
+            Status = CustomerOrderStatus.Open,
+            Items = [new OrderItem { DishId = 1, Status = DishPreparationStatus.Ready }]
+        };
+        order.TryClose(closedAt);
+
+        var secondClose = order.TryClose(closedAt.AddMinutes(5));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(secondClose).IsFalse();
+            await Assert.That(order.Status).IsEqualTo(CustomerOrderStatus.Closed);
+            await Assert.That(order.FinishTime).IsEqualTo(closedAt);
+        }
+    }
+
+    [Test]
+    [Arguments(DishPreparationStatus.Awaiting, DishPreparationStatus.Accepted, true)]
+    [Arguments(DishPreparationStatus.Accepted, DishPreparationStatus.Ready, true)]
+    [Arguments(DishPreparationStatus.Awaiting, DishPreparationStatus.Ready, false)]
+    [Arguments(DishPreparationStatus.Ready, DishPreparationStatus.Accepted, false)]
+    [Arguments(DishPreparationStatus.Ready, DishPreparationStatus.Awaiting, false)]
+    [Arguments(DishPreparationStatus.Accepted, DishPreparationStatus.Awaiting, false)]
+    public async Task DishPreparationStatusTransitions_EnforcesStateMachine(
         DishPreparationStatus from,
         DishPreparationStatus to,
         bool expected)
     {
-        Assert.Equal(expected, DishPreparationStatusTransitions.CanTransition(from, to));
+        await Assert.That(DishPreparationStatusTransitions.CanTransition(from, to)).IsEqualTo(expected);
     }
 
-    [Fact]
-    public void OrderItem_TryTransitionStatus_AssignsCookerAndRejectsBlankCooker()
+    [Test]
+    public async Task OrderItem_TryTransitionStatus_RejectsBlankCooker()
     {
         var item = new OrderItem { Status = DishPreparationStatus.Awaiting };
 
-        Assert.False(item.TryTransitionStatus(DishPreparationStatus.Accepted, "   "));
-        Assert.Equal(DishPreparationStatus.Awaiting, item.Status);
-        Assert.Null(item.CookerUserId);
+        var transitioned = item.TryTransitionStatus(DishPreparationStatus.Accepted, "   ");
 
-        Assert.True(item.TryTransitionStatus(DishPreparationStatus.Accepted, "cook-1"));
-        Assert.Equal(DishPreparationStatus.Accepted, item.Status);
-        Assert.Equal("cook-1", item.CookerUserId);
-
-        Assert.True(item.TryTransitionStatus(DishPreparationStatus.Ready, "cook-2"));
-        Assert.Equal(DishPreparationStatus.Ready, item.Status);
-        Assert.Equal("cook-2", item.CookerUserId);
-
-        Assert.Null(DishPreparationStatusTransitions.NextStatus(item.Status));
+        using (Assert.Multiple())
+        {
+            await Assert.That(transitioned).IsFalse();
+            await Assert.That(item.Status).IsEqualTo(DishPreparationStatus.Awaiting);
+            await Assert.That(item.CookerUserId).IsNull();
+        }
     }
 
-    [Fact]
-    public void Ingredient_Replenish_AddsQuantityAndUpdatesDeliveryDate()
+    [Test]
+    public async Task OrderItem_TryTransitionStatus_AdvancesThroughStatesAndAssignsCooker()
+    {
+        var item = new OrderItem { Status = DishPreparationStatus.Awaiting };
+
+        var accepted = item.TryTransitionStatus(DishPreparationStatus.Accepted, "cook-1");
+        using (Assert.Multiple())
+        {
+            await Assert.That(accepted).IsTrue();
+            await Assert.That(item.Status).IsEqualTo(DishPreparationStatus.Accepted);
+            await Assert.That(item.CookerUserId).IsEqualTo("cook-1");
+        }
+
+        var ready = item.TryTransitionStatus(DishPreparationStatus.Ready, "cook-2");
+        using (Assert.Multiple())
+        {
+            await Assert.That(ready).IsTrue();
+            await Assert.That(item.Status).IsEqualTo(DishPreparationStatus.Ready);
+            await Assert.That(item.CookerUserId).IsEqualTo("cook-2");
+            await Assert.That(DishPreparationStatusTransitions.NextStatus(item.Status)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Ingredient_Replenish_AddsQuantityAndUpdatesDeliveryDate()
     {
         var ingredient = new Ingredient
         {
@@ -112,23 +152,50 @@ public sealed class DomainEntitiesTests
 
         ingredient.Replenish(3.75m, newDate);
 
-        Assert.Equal(6.25m, ingredient.Count);
-        Assert.Equal(newDate, ingredient.DeliveryDate);
+        using (Assert.Multiple())
+        {
+            await Assert.That(ingredient.Count).IsEqualTo(6.25m);
+            await Assert.That(ingredient.DeliveryDate).IsEqualTo(newDate);
+        }
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1.5)]
-    public void Ingredient_Replenish_ThrowsOnNonPositiveQuantity(decimal invalidQty)
+    [Test]
+    [Arguments(0d)]
+    [Arguments(-1.5d)]
+    public async Task Ingredient_Replenish_ThrowsOnNonPositiveQuantity(double invalidQty)
     {
         var ingredient = new Ingredient { Count = 5m };
 
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            ingredient.Replenish(invalidQty, new DateOnly(2026, 11, 30)));
+        await Assert.That(() => ingredient.Replenish((decimal)invalidQty, new DateOnly(2026, 11, 30)))
+            .Throws<ArgumentOutOfRangeException>();
     }
 
-    [Fact]
-    public void MenuPlan_DateRangeAndOverlapBoundaries_BehaveCorrectly()
+    [Test]
+    [Arguments(2026, 12, 1, 2026, 12, 7, true)]
+    [Arguments(2026, 12, 10, 2026, 12, 5, false)]
+    public async Task MenuPlan_HasValidDateRange_ReturnsExpectedResult(
+        int startYear, int startMonth, int startDay,
+        int endYear, int endMonth, int endDay,
+        bool expected)
+    {
+        var plan = new MenuPlan
+        {
+            PlanStartDate = new DateOnly(startYear, startMonth, startDay),
+            PlanEndDate = new DateOnly(endYear, endMonth, endDay)
+        };
+
+        await Assert.That(plan.HasValidDateRange()).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(2026, 12, 7, 2026, 12, 10, true)]
+    [Arguments(2026, 11, 25, 2026, 12, 1, true)]
+    [Arguments(2026, 12, 8, 2026, 12, 14, false)]
+    [Arguments(2026, 11, 20, 2026, 11, 30, false)]
+    public async Task MenuPlan_Overlaps_HandlesBoundariesCorrectly(
+        int startYear, int startMonth, int startDay,
+        int endYear, int endMonth, int endDay,
+        bool expectedOverlap)
     {
         var plan = new MenuPlan
         {
@@ -136,30 +203,34 @@ public sealed class DomainEntitiesTests
             PlanEndDate = new DateOnly(2026, 12, 7)
         };
 
-        Assert.True(plan.HasValidDateRange());
-        Assert.True(plan.Overlaps(new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 10)));
-        Assert.True(plan.Overlaps(new DateOnly(2026, 11, 25), new DateOnly(2026, 12, 1)));
-        Assert.False(plan.Overlaps(new DateOnly(2026, 12, 8), new DateOnly(2026, 12, 14)));
-        Assert.False(plan.Overlaps(new DateOnly(2026, 11, 20), new DateOnly(2026, 11, 30)));
+        var overlaps = plan.Overlaps(new DateOnly(startYear, startMonth, startDay), new DateOnly(endYear, endMonth, endDay));
 
-        var invalidPlan = new MenuPlan
-        {
-            PlanStartDate = new DateOnly(2026, 12, 10),
-            PlanEndDate = new DateOnly(2026, 12, 5)
-        };
-        Assert.False(invalidPlan.HasValidDateRange());
+        await Assert.That(overlaps).IsEqualTo(expectedOverlap);
     }
 
-    [Fact]
-    public void OrderIngredients_TryClose_And_Reservation_Cancel_WorkAsExpected()
+    [Test]
+    public async Task OrderIngredients_TryClose_ClosesOnceAndRejectsSecondClose()
     {
         var order = new OrderIngredients { Status = IngredientOrderStatus.Open };
-        Assert.True(order.TryClose());
-        Assert.Equal(IngredientOrderStatus.Closed, order.Status);
-        Assert.False(order.TryClose());
 
+        var firstClose = order.TryClose();
+        var secondClose = order.TryClose();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(firstClose).IsTrue();
+            await Assert.That(order.Status).IsEqualTo(IngredientOrderStatus.Closed);
+            await Assert.That(secondClose).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Reservation_Cancel_SetsIsActiveToFalse()
+    {
         var reservation = new Reservation { IsActive = true };
+
         reservation.Cancel();
-        Assert.False(reservation.IsActive);
+
+        await Assert.That(reservation.IsActive).IsFalse();
     }
 }

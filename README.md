@@ -6,24 +6,26 @@ The application UI and validation messages are localized in Ukrainian (`uk-UA`).
 
 ## Architecture
 
-The solution (`WebApplicationRestaurant.sln`) follows a layered Clean Architecture structure:
+The solution (`WebApplicationRestaurant.slnx`) follows a layered Clean Architecture structure:
 
 ```text
 WebRestaurant/
 ├── Directory.Build.props                    # Shared net11.0 & strict nullable settings
-├── WebApplicationRestaurant.sln
+├── global.json                              # Native Microsoft.Testing.Platform runner config
+├── CodeCoverage.xml                         # Coverage exclusions (Migrations, Razor, generated code)
+├── WebApplicationRestaurant.slnx
 ├── Dockerfile                               # Multi-stage non-root container image
 ├── docker-compose.yml                       # Local stack: PostgreSQL 17 + Redis 7 + Web
 ├── docker-compose.telemetry.yml             # Optional standalone .NET Aspire Dashboard
-├── .github/workflows/ci.yml                 # GitHub Actions CI (restore, build, test)
+├── .github/workflows/ci.yml                 # GitHub Actions CI (restore, build, test, TRX, coverage)
 ├── src/
 │   ├── WebApplicationRestaurant.Domain/         # Entities, workflow enums, role/policy constants
 │   ├── WebApplicationRestaurant.Application/    # Use-case services, DTOs, abstractions, telemetry
 │   ├── WebApplicationRestaurant.Infrastructure/ # EF Core 11/PostgreSQL, migrations, Identity, seeding, OTel
 │   └── WebApplicationRestaurant.Web/            # ASP.NET Core MVC host, middleware, Areas, Bootstrap 5 views
 └── tests/
-    ├── WebApplicationRestaurant.UnitTests/      # Domain & Application service unit tests (xUnit)
-    └── WebApplicationRestaurant.IntegrationTests/ # WebApplicationFactory HTTP, RBAC, CSRF, IDOR tests
+    ├── WebApplicationRestaurant.UnitTests/      # Domain & Application service unit tests (TUnit)
+    └── WebApplicationRestaurant.IntegrationTests/ # WebApplicationFactory HTTP, RBAC, CSRF, IDOR tests (TUnit)
 ```
 
 ## Features by Role
@@ -86,8 +88,8 @@ dotnet run --project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.W
 ### 3. Build, Test & Run
 
 ```bash
-dotnet build WebApplicationRestaurant.sln
-dotnet test WebApplicationRestaurant.sln
+dotnet build WebApplicationRestaurant.slnx
+dotnet test --solution WebApplicationRestaurant.slnx
 dotnet run --project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj
 ```
 

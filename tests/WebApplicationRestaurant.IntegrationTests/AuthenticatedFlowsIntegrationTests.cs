@@ -6,29 +6,30 @@ using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Domain.Enums;
 using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.IntegrationTests.Fixtures;
-using Xunit;
 
 namespace WebApplicationRestaurant.IntegrationTests;
 
-public sealed class AuthenticatedFlowsIntegrationTests
+[ClassDataSource<RestaurantWebApplicationFactory>(Shared = SharedType.None)]
+public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationFactory factory)
 {
-    [Fact]
+    [Test]
     public async Task Login_WithValidCredentials_ReachesHomeDashboard()
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync("waiter1", "Waiter123");
 
         var homeResponse = await client.GetAsync("/");
-
-        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
         var html = await homeResponse.Content.ReadAsStringAsync();
-        Assert.Contains("Резервація столиків", html);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(homeResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(html).Contains("Резервація столиків");
+        }
     }
 
-    [Fact]
+    [Test]
     public async Task Login_FiveFailedAttempts_LocksOutAccountWithUkrainianMessage()
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = factory.CreateNoRedirectClient();
 
         string lastBody = string.Empty;
@@ -46,18 +47,16 @@ public sealed class AuthenticatedFlowsIntegrationTests
             });
 
             var postLogin = await client.PostAsync("/Account/Login", form);
-            Assert.Equal(HttpStatusCode.OK, postLogin.StatusCode);
+            await Assert.That(postLogin.StatusCode).IsEqualTo(HttpStatusCode.OK);
             lastBody = await postLogin.Content.ReadAsStringAsync();
         }
 
-        Assert.Contains("заблоковано", lastBody, StringComparison.OrdinalIgnoreCase);
+        await Assert.That(lastBody).Contains("заблоковано", StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
+    [Test]
     public async Task WaiterIdorProtection_DeniesViewingAndClosingAnotherWaitersOrder()
     {
-        await using var factory = new RestaurantWebApplicationFactory();
-
         int orderId;
         using (var scope = factory.Services.CreateScope())
         {
@@ -65,7 +64,7 @@ public sealed class AuthenticatedFlowsIntegrationTests
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
 
             var waiter1 = await userManager.FindByNameAsync("waiter1");
-            Assert.NotNull(waiter1);
+            await Assert.That(waiter1).IsNotNull();
 
             var waiter2 = new User
             {
@@ -76,7 +75,7 @@ public sealed class AuthenticatedFlowsIntegrationTests
                 EmailConfirmed = true
             };
             var createWaiter2 = await userManager.CreateAsync(waiter2, "Waiter123");
-            Assert.True(createWaiter2.Succeeded);
+            await Assert.That(createWaiter2.Succeeded).IsTrue();
             await userManager.AddToRoleAsync(waiter2, AppRoles.Waiter);
 
             var category = db.Categories.First();
@@ -90,7 +89,7 @@ public sealed class AuthenticatedFlowsIntegrationTests
             {
                 CreateTime = DateTimeOffset.UtcNow,
                 PlaceId = place.Id,
-                UserId = waiter1.Id,
+                UserId = waiter1!.Id,
                 Amount = 100m,
                 Status = CustomerOrderStatus.Open,
                 Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 100m, Status = DishPreparationStatus.Ready }]
@@ -103,10 +102,9 @@ public sealed class AuthenticatedFlowsIntegrationTests
         // waiter2 tries to view waiter1's order -> denied
         using var waiter2Client = await factory.CreateAuthenticatedClientAsync("waiter2", "Waiter123");
         var detailsResponse = await waiter2Client.GetAsync($"/Waiter/ChangingOrderStatuses/Details/{orderId}");
-        Assert.True(
-            detailsResponse.StatusCode == HttpStatusCode.Forbidden
+        var detailsDenied = detailsResponse.StatusCode == HttpStatusCode.Forbidden
             || (detailsResponse.StatusCode == HttpStatusCode.Redirect
-                && detailsResponse.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true));
+                && detailsResponse.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true);
 
         // waiter2 tries to POST CloseOrder with valid anti-forgery token -> denied
         var indexPage = await waiter2Client.GetAsync("/Waiter/Ordering");
@@ -118,25 +116,29 @@ public sealed class AuthenticatedFlowsIntegrationTests
             ["id"] = orderId.ToString()
         });
         var closeResponse = await waiter2Client.PostAsync("/Waiter/ChangingOrderStatuses/CloseOrder", closeForm);
-        Assert.True(
-            closeResponse.StatusCode == HttpStatusCode.Forbidden
+        var closeDenied = closeResponse.StatusCode == HttpStatusCode.Forbidden
             || (closeResponse.StatusCode == HttpStatusCode.Redirect
-                && closeResponse.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true));
+                && closeResponse.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true);
 
         // waiter1 owns the order -> sees 200 OK
         using var waiter1Client = await factory.CreateAuthenticatedClientAsync("waiter1", "Waiter123");
         var ownerDetails = await waiter1Client.GetAsync($"/Waiter/ChangingOrderStatuses/Details/{orderId}");
-        Assert.Equal(HttpStatusCode.OK, ownerDetails.StatusCode);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(detailsDenied).IsTrue();
+            await Assert.That(closeDenied).IsTrue();
+            await Assert.That(ownerDetails.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
     }
 
-    [Fact]
+    [Test]
     public async Task AdminRolesCreate_GetAndPost_CreatesRoleAndHandlesValidationError()
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
 
         var getCreate = await client.GetAsync("/Administration/Roles/Create");
-        Assert.Equal(HttpStatusCode.OK, getCreate.StatusCode);
+        await Assert.That(getCreate.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var token = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(await getCreate.Content.ReadAsStringAsync());
 
         // Regression test for legacy View(name) bug: submitting empty name returns 200 OK with validation errors instead of 500 view-not-found
@@ -146,7 +148,7 @@ public sealed class AuthenticatedFlowsIntegrationTests
             ["Name"] = ""
         });
         var invalidPost = await client.PostAsync("/Administration/Roles/Create", invalidForm);
-        Assert.Equal(HttpStatusCode.OK, invalidPost.StatusCode);
+        await Assert.That(invalidPost.StatusCode).IsEqualTo(HttpStatusCode.OK);
 
         // Valid role creation redirects to Index
         var token2 = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(await invalidPost.Content.ReadAsStringAsync());
@@ -156,6 +158,6 @@ public sealed class AuthenticatedFlowsIntegrationTests
             ["Name"] = "manager"
         });
         var validPost = await client.PostAsync("/Administration/Roles/Create", validForm);
-        Assert.Equal(HttpStatusCode.Redirect, validPost.StatusCode);
+        await Assert.That(validPost.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
     }
 }
