@@ -31,9 +31,11 @@ jobs:
           --solution WebApplicationRestaurant.slnx
           --configuration Release
           --no-build
+          --max-parallel-test-modules 1
           --report-trx
           --coverage
           --coverage-output-format cobertura
+          --coverage-settings CodeCoverage.xml
           --results-directory TestResults
 
       - name: Write test & coverage summary

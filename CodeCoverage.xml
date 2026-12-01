@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <CodeCoverage>
+    <Attributes>
+      <Exclude>
+        <Attribute>^System\.CodeDom\.Compiler\.GeneratedCodeAttribute$</Attribute>
+      </Exclude>
+    </Attributes>
+    <Sources>
+      <Exclude>
+        <Source>.*[\\/]Migrations[\\/].*</Source>
+        <Source>.*\.cshtml$</Source>
+        <Source>.*\.g\.cs$</Source>
+        <Source>.*\.generated\.cs$</Source>
+      </Exclude>
+    </Sources>
+    <Functions>
+      <Exclude>
+        <Function>^AspNetCoreGeneratedDocument\..*</Function>
+        <Function>^WebApplicationRestaurant\.Infrastructure\.Migrations\..*</Function>
+      </Exclude>
+    </Functions>
+  </CodeCoverage>
+</Configuration>

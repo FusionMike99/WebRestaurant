@@ -12,6 +12,7 @@ The solution (`WebApplicationRestaurant.slnx`) follows a layered Clean Architect
 WebRestaurant/
 ├── Directory.Build.props                    # Shared net11.0 & strict nullable settings
 ├── global.json                              # Native Microsoft.Testing.Platform runner config
+├── CodeCoverage.xml                         # Coverage exclusions (Migrations, Razor, generated code)
 ├── WebApplicationRestaurant.slnx
 ├── Dockerfile                               # Multi-stage non-root container image
 ├── docker-compose.yml                       # Local stack: PostgreSQL 17 + Redis 7 + Web

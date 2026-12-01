@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Infrastructure.Data;
@@ -9,6 +10,7 @@ namespace WebApplicationRestaurant.UnitTests.TestInfrastructure;
 public sealed class SqliteTestDb : IAsyncDisposable
 {
     private readonly SqliteConnection _connection;
+    private readonly ConcurrencyFailureInterceptor _concurrencyInterceptor = new();
     public ApplicationContext Context { get; }
 
     public SqliteTestDb()
@@ -20,16 +22,51 @@ public sealed class SqliteTestDb : IAsyncDisposable
         var options = new DbContextOptionsBuilder<ApplicationContext>()
             .UseSqlite(_connection)
             .UseSnakeCaseNamingConvention()
+            .AddInterceptors(_concurrencyInterceptor)
             .Options;
 
         Context = new ApplicationContext(options);
         Context.Database.EnsureCreated();
     }
 
+    public void FailNextSaveWithConcurrencyException() => _concurrencyInterceptor.Arm();
+
     public async ValueTask DisposeAsync()
     {
         await Context.DisposeAsync();
         await _connection.DisposeAsync();
+    }
+
+    private sealed class ConcurrencyFailureInterceptor : SaveChangesInterceptor
+    {
+        private int _failNextSave;
+
+        public void Arm() => Interlocked.Exchange(ref _failNextSave, 1);
+
+        public override InterceptionResult<int> SavingChanges(
+            DbContextEventData eventData,
+            InterceptionResult<int> result)
+        {
+            ThrowIfArmed();
+            return base.SavingChanges(eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowIfArmed();
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (Interlocked.Exchange(ref _failNextSave, 0) == 1)
+            {
+                throw new DbUpdateConcurrencyException("Simulated concurrency conflict.");
+            }
+        }
     }
 }
 

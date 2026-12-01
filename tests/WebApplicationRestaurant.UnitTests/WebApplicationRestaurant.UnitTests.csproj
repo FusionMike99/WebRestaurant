@@ -10,6 +10,7 @@
     <ProjectReference Include="..\..\src\WebApplicationRestaurant.Domain\WebApplicationRestaurant.Domain.csproj" />
     <ProjectReference Include="..\..\src\WebApplicationRestaurant.Application\WebApplicationRestaurant.Application.csproj" />
     <ProjectReference Include="..\..\src\WebApplicationRestaurant.Infrastructure\WebApplicationRestaurant.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\WebApplicationRestaurant.Web\WebApplicationRestaurant.Web.csproj" />
   </ItemGroup>
 
   <ItemGroup>

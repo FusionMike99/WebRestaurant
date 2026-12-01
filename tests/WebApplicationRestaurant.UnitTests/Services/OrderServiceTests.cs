@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Assertions.Enums;
 using WebApplicationRestaurant.Application.Common;
+using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Services.Kitchen;
 using WebApplicationRestaurant.Application.Services.Ordering;
 using WebApplicationRestaurant.Domain.Entities;
@@ -12,12 +14,15 @@ namespace WebApplicationRestaurant.UnitTests.Services;
 public sealed class OrderServiceTests(SqliteTestDb db)
 {
     private sealed record OrderFixture(
+        Category Category,
+        DishUnit Unit,
         Place Place,
         Dish Dish,
         User WaiterA,
         User WaiterB,
         User Cooker,
         FakeTimeProvider Clock,
+        InMemoryCartStore CartStore,
         CartService CartService,
         OrderService OrderService,
         KitchenService KitchenService);
@@ -25,7 +30,8 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     private async Task<OrderFixture> CreateFixtureAsync()
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
-        var cartService = new CartService(new InMemoryCartStore());
+        var cartStore = new InMemoryCartStore();
+        var cartService = new CartService(cartStore);
         var orderService = new OrderService(db.Context, cartService, clock, NullLogger<OrderService>.Instance);
         var kitchenService = new KitchenService(db.Context, NullLogger<KitchenService>.Instance);
 
@@ -42,7 +48,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         db.Context.Dishes.Add(dish);
         await db.Context.SaveChangesAsync();
 
-        return new OrderFixture(place, dish, waiterA, waiterB, cooker, clock, cartService, orderService, kitchenService);
+        return new OrderFixture(category, unit, place, dish, waiterA, waiterB, cooker, clock, cartStore, cartService, orderService, kitchenService);
     }
 
     private static async Task<int> CreateTwoSteaksOrderAsync(OrderFixture fixture)
@@ -58,9 +64,189 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     }
 
     [Test]
+    public async Task GetCartViewAsync_WhenCartEmpty_ReturnsEmptyList()
+    {
+        var fixture = await CreateFixtureAsync();
+
+        var view = await fixture.OrderService.GetCartViewAsync();
+
+        await Assert.That(view).IsEmpty();
+    }
+
+    [Test]
+    public async Task GetCartViewAsync_MapsValidEntriesAndFiltersArchivedMissingAndSubUnitQuantities()
+    {
+        var fixture = await CreateFixtureAsync();
+        var archivedDish = new Dish
+        {
+            Name = "Архівна страва",
+            Weight = 150m,
+            Cost = 90m,
+            CategoryId = fixture.Category.Id,
+            DishUnitId = fixture.Unit.Id,
+            IsArchived = true
+        };
+        var subUnitDish = new Dish
+        {
+            Name = "Суп",
+            Weight = 250m,
+            Cost = 80m,
+            CategoryId = fixture.Category.Id,
+            DishUnitId = fixture.Unit.Id
+        };
+        db.Context.AddRange(archivedDish, subUnitDish);
+        await db.Context.SaveChangesAsync();
+
+        fixture.CartStore.SaveEntries(CartService.CustomerOrderCartKey,
+        [
+            new CartEntryDto(fixture.Dish.Id, 2.9m),
+            new CartEntryDto(archivedDish.Id, 2m),
+            new CartEntryDto(99999, 1m),
+            new CartEntryDto(subUnitDish.Id, 0.5m)
+        ]);
+
+        var view = await fixture.OrderService.GetCartViewAsync();
+
+        var item = await Assert.That(view).HasSingleItem();
+        using (Assert.Multiple())
+        {
+            await Assert.That(item.DishId).IsEqualTo(fixture.Dish.Id);
+            await Assert.That(item.DishName).IsEqualTo("Стейк");
+            await Assert.That(item.UnitPrice).IsEqualTo(345.50m);
+            await Assert.That(item.Quantity).IsEqualTo(2);
+            await Assert.That(item.LineTotal).IsEqualTo(691.00m);
+        }
+    }
+
+    [Test]
+    public async Task AddDishToCartAsync_ReturnsNotFoundForMissingOrArchivedDish()
+    {
+        var fixture = await CreateFixtureAsync();
+        var archivedDish = new Dish
+        {
+            Name = "Архів",
+            Weight = 100m,
+            Cost = 50m,
+            CategoryId = fixture.Category.Id,
+            DishUnitId = fixture.Unit.Id,
+            IsArchived = true
+        };
+        db.Context.Dishes.Add(archivedDish);
+        await db.Context.SaveChangesAsync();
+
+        var missing = await fixture.OrderService.AddDishToCartAsync(99999);
+        var archived = await fixture.OrderService.AddDishToCartAsync(archivedDish.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(missing.Status).IsEqualTo(ResultStatus.NotFound);
+            await Assert.That(archived.Status).IsEqualTo(ResultStatus.NotFound);
+            await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).IsEmpty();
+        }
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(-3)]
+    public async Task UpdateCartItemQuantity_RejectsNonPositiveQuantity(int invalidQty)
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+
+        var result = fixture.OrderService.UpdateCartItemQuantity(fixture.Dish.Id, invalidQty);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task UpdateCartItemQuantity_ReturnsNotFoundWhenDishNotInCart()
+    {
+        var fixture = await CreateFixtureAsync();
+
+        var result = fixture.OrderService.UpdateCartItemQuantity(fixture.Dish.Id, 2);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
+    }
+
+    [Test]
+    public async Task RemoveFromCart_AndClearCart_ModifyCustomerOrderCart()
+    {
+        var fixture = await CreateFixtureAsync();
+        var secondDish = new Dish { Name = "Салат", Weight = 200m, Cost = 120m, CategoryId = fixture.Category.Id, DishUnitId = fixture.Unit.Id };
+        db.Context.Dishes.Add(secondDish);
+        await db.Context.SaveChangesAsync();
+
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        await fixture.OrderService.AddDishToCartAsync(secondDish.Id);
+
+        fixture.OrderService.RemoveFromCart(fixture.Dish.Id);
+        var afterRemove = await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).HasSingleItem();
+        await Assert.That(afterRemove.ItemId).IsEqualTo(secondDish.Id);
+
+        fixture.OrderService.ClearCart();
+        await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).IsEmpty();
+    }
+
+    [Test]
     public async Task CreateOrderAsync_RejectsEmptyCart()
     {
         var fixture = await CreateFixtureAsync();
+
+        var result = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public async Task CreateOrderAsync_ReturnsForbiddenForBlankWaiterUserId(string waiterId)
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+
+        var result = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, waiterId);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.Forbidden);
+    }
+
+    [Test]
+    public async Task CreateOrderAsync_RejectsMissingOrArchivedPlace()
+    {
+        var fixture = await CreateFixtureAsync();
+        var archivedPlace = new Place { Number = 99, IsArchived = true };
+        db.Context.Places.Add(archivedPlace);
+        await db.Context.SaveChangesAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+
+        var missingPlaceResult = await fixture.OrderService.CreateOrderAsync(99999, fixture.WaiterA.Id);
+        var archivedPlaceResult = await fixture.OrderService.CreateOrderAsync(archivedPlace.Id, fixture.WaiterA.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(missingPlaceResult.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(archivedPlaceResult.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
+
+    [Test]
+    public async Task CreateOrderAsync_RejectsCartEntryWithTruncatedZeroQuantity()
+    {
+        var fixture = await CreateFixtureAsync();
+        fixture.CartStore.SaveEntries(CartService.CustomerOrderCartKey, [new CartEntryDto(fixture.Dish.Id, 0.5m)]);
+
+        var result = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task CreateOrderAsync_RejectsCartEntryWithArchivedOrMissingDish()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        fixture.Dish.IsArchived = true;
+        await db.Context.SaveChangesAsync();
 
         var result = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
 
@@ -89,6 +275,50 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     }
 
     [Test]
+    public async Task GetWaiterOrdersAsync_ScopesToWaiterOrdersDescendingAndPaginates()
+    {
+        var fixture = await CreateFixtureAsync();
+        var order1 = await CreateTwoSteaksOrderAsync(fixture);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        var otherWaiterOrder = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterB.Id);
+        await Assert.That(otherWaiterOrder.IsSuccess).IsTrue();
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        var order2 = await CreateTwoSteaksOrderAsync(fixture);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        var order3 = await CreateTwoSteaksOrderAsync(fixture);
+
+        var page1 = await fixture.OrderService.GetWaiterOrdersAsync(fixture.WaiterA.Id, 1, 2);
+        var page2 = await fixture.OrderService.GetWaiterOrdersAsync(fixture.WaiterA.Id, 2, 2);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(page1.TotalCount).IsEqualTo(3);
+            await Assert.That(page1.Items.Select(o => o.Id).ToArray())
+                .IsEquivalentTo([order3, order2], CollectionOrdering.Matching);
+            await Assert.That(page1.Items[0].TableNumber).IsEqualTo(7);
+            await Assert.That(page1.Items[0].WaiterFullName).IsEqualTo("А Офіціант");
+            await Assert.That(page1.Items[0].ItemsCount).IsEqualTo(1);
+            await Assert.That(page1.Items[0].Amount).IsEqualTo(691.00m);
+            await Assert.That(page2.Items.Select(o => o.Id).ToArray())
+                .IsEquivalentTo([order1], CollectionOrdering.Matching);
+        }
+    }
+
+    [Test]
+    public async Task GetOrderDetailsForWaiterAsync_ReturnsNotFoundForMissingOrder()
+    {
+        var fixture = await CreateFixtureAsync();
+
+        var result = await fixture.OrderService.GetOrderDetailsForWaiterAsync(99999, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
+    }
+
+    [Test]
     public async Task WaiterOwnership_DeniesViewingAndClosingAnotherWaitersOrder()
     {
         var fixture = await CreateFixtureAsync();
@@ -105,6 +335,16 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     }
 
     [Test]
+    public async Task CloseOrderForWaiterAsync_ReturnsNotFoundForMissingOrder()
+    {
+        var fixture = await CreateFixtureAsync();
+
+        var result = await fixture.OrderService.CloseOrderForWaiterAsync(99999, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
+    }
+
+    [Test]
     public async Task CloseOrderForWaiterAsync_RejectsClosingWhileDishesAreNotReady()
     {
         var fixture = await CreateFixtureAsync();
@@ -113,6 +353,38 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         var unreadyClose = await fixture.OrderService.CloseOrderForWaiterAsync(orderId, fixture.WaiterA.Id);
 
         await Assert.That(unreadyClose.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task CloseOrderForWaiterAsync_RejectsAlreadyClosedOrder()
+    {
+        var fixture = await CreateFixtureAsync();
+        var orderId = await CreateTwoSteaksOrderAsync(fixture);
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Accepted, fixture.Cooker.Id);
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Ready, fixture.Cooker.Id);
+
+        var firstClose = await fixture.OrderService.CloseOrderForWaiterAsync(orderId, fixture.WaiterA.Id);
+        var secondClose = await fixture.OrderService.CloseOrderForWaiterAsync(orderId, fixture.WaiterA.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(firstClose.IsSuccess).IsTrue();
+            await Assert.That(secondClose.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
+
+    [Test]
+    public async Task CloseOrderForWaiterAsync_ReturnsConflictOnConcurrencyException()
+    {
+        var fixture = await CreateFixtureAsync();
+        var orderId = await CreateTwoSteaksOrderAsync(fixture);
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Accepted, fixture.Cooker.Id);
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Ready, fixture.Cooker.Id);
+
+        db.FailNextSaveWithConcurrencyException();
+        var result = await fixture.OrderService.CloseOrderForWaiterAsync(orderId, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.Conflict);
     }
 
     [Test]
