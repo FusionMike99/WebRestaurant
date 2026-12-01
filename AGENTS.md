@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project Overview
 
-**WebApplicationRestaurant** is an ASP.NET Core 11 (`net11.0`, C# 15) MVC web application for restaurant operations management (UI text, `[Display]` attributes, and validation messages are in Ukrainian), organized as a multi-project Clean Architecture solution (`WebApplicationRestaurant.sln`).
+**WebApplicationRestaurant** is an ASP.NET Core 11 (`net11.0`, C# 15) MVC web application for restaurant operations management (UI text, `[Display]` attributes, and validation messages are in Ukrainian), organized as a multi-project Clean Architecture solution (`WebApplicationRestaurant.slnx`).
 
 - **Framework**: ASP.NET Core MVC 11, Entity Framework Core 11.0.0 (PostgreSQL via `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 + `EFCore.NamingConventions` 11.0.0), ASP.NET Core Identity
 - **Observability**: OpenTelemetry (`OpenTelemetry.Extensions.Hosting` 1.21.0, `OpenTelemetry.Exporter.OpenTelemetryProtocol` 1.21.0, `OpenTelemetry.Instrumentation.AspNetCore`/`Http`/`Runtime` 1.21.0, `Npgsql.OpenTelemetry` 11.0.0) across logs, metrics, and traces
@@ -14,21 +14,22 @@ Guidance for AI coding agents working in this repository.
 ## Solution Structure
 
 - `Directory.Build.props`: Shared target framework and nullable settings across all projects.
+- `global.json`: Configures `dotnet test` to run in native `Microsoft.Testing.Platform` (MTP) mode for TUnit.
 - `src/WebApplicationRestaurant.Domain/`: Pure domain entities (`Category`, `Dish`, `DishUnit`, `Ingredient`, `IngredientUnit`, `RecipeItem`, `MenuPlan`, `Place`, `Reservation`, `Schedule`, `Order`, `OrderItem`, `OrderIngredients`, `OrderIngredientsItem`, `User`), workflow status enums (`DishPreparationStatus`, `CustomerOrderStatus`, `IngredientOrderStatus`) + transition rules (`DishPreparationStatusTransitions`), and role/policy constants (`AppRoles`, `AppPolicies`).
 - `src/WebApplicationRestaurant.Application/`: Use-case services (`LookupService<T>`, `DishService`, `IngredientService`, `MenuPlanService`, `ScheduleService`, `TableReservationService`, `CartService`, `OrderService`, `KitchenService`, `IngredientOrderService`), DTOs with `DataAnnotations` validation, abstractions (`IApplicationDbContext`, `ISessionCartStore`, `IUserManagementService`), `Result`/`PagedResult`/`CollectionSyncHelper`, and PII-free OpenTelemetry definitions (`RestaurantTelemetry`, `LogEvents`).
 - `src/WebApplicationRestaurant.Infrastructure/`: `ApplicationContext` (`IdentityDbContext<User>`) with modular `IEntityTypeConfiguration<T>` mappings (`Data/Configurations/`), PostgreSQL migrations (`Migrations/`), `UserManagementService`, idempotent `DatabaseInitializer`, `OpenTelemetryExtensions`, optional Redis distributed cache (`ConnectionStrings:Redis`), and HealthChecks (`AddDbContextCheck<ApplicationContext>`).
 - `src/WebApplicationRestaurant.Web/`: ASP.NET Core MVC host, `Program.cs`, `SecurityHeadersMiddleware`, PII-free `TelemetryContextMiddleware`, `SessionCartStore`, thin controllers across Root + 4 role-protected Areas (`Administration`, `RestaurantAdministration`, `Waiter`, `Cooker`), and Bootstrap 5 Razor views.
-- `tests/WebApplicationRestaurant.UnitTests/`: xUnit unit tests for Domain entities/state machines and Application services (SQLite in-memory relational DB + NSubstitute).
-- `tests/WebApplicationRestaurant.IntegrationTests/`: xUnit integration tests using `WebApplicationFactory<Program>` verifying authentication, RBAC, CSRF protection, GET mutation rejection, security headers, health checks, IDOR prevention, and end-to-end flows.
+- `tests/WebApplicationRestaurant.UnitTests/`: TUnit unit tests (on Microsoft.Testing.Platform) for Domain entities/state machines and Application services (SQLite in-memory relational DB).
+- `tests/WebApplicationRestaurant.IntegrationTests/`: TUnit integration tests using `WebApplicationFactory<Program>` verifying authentication, RBAC, CSRF protection, GET mutation rejection, security headers, health checks, IDOR prevention, and end-to-end flows.
 
 ## Build, Run & Test Commands
 
 ```bash
 # Restore & build entire solution
-dotnet build WebApplicationRestaurant.sln
+dotnet build WebApplicationRestaurant.slnx
 
-# Run all unit & integration tests
-dotnet test WebApplicationRestaurant.sln
+# Run all unit & integration tests (native Microsoft.Testing.Platform)
+dotnet test --solution WebApplicationRestaurant.slnx
 
 # Apply EF Core migrations against PostgreSQL
 dotnet ef database update \

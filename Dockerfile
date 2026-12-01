@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
-COPY Directory.Build.props WebApplicationRestaurant.sln ./
+COPY Directory.Build.props WebApplicationRestaurant.slnx ./
 COPY src/WebApplicationRestaurant.Domain/WebApplicationRestaurant.Domain.csproj src/WebApplicationRestaurant.Domain/
 COPY src/WebApplicationRestaurant.Application/WebApplicationRestaurant.Application.csproj src/WebApplicationRestaurant.Application/
 COPY src/WebApplicationRestaurant.Infrastructure/WebApplicationRestaurant.Infrastructure.csproj src/WebApplicationRestaurant.Infrastructure/

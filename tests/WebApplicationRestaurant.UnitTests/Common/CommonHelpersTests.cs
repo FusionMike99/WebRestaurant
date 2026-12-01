@@ -1,5 +1,4 @@
 using WebApplicationRestaurant.Application.Common;
-using Xunit;
 
 namespace WebApplicationRestaurant.UnitTests.Common;
 
@@ -7,8 +6,8 @@ public sealed class CommonHelpersTests
 {
     private sealed record TagItem(int Id, string Name);
 
-    [Fact]
-    public void CollectionSyncHelper_SyncManyToMany_AddsNewRemovesMissingKeepsExisting()
+    [Test]
+    public async Task CollectionSyncHelper_SyncManyToMany_AddsNewRemovesMissingKeepsExisting()
     {
         var keep = new TagItem(2, "Keep");
         var current = new List<TagItem> { new(1, "Remove"), keep };
@@ -16,49 +15,59 @@ public sealed class CommonHelpersTests
 
         CollectionSyncHelper.SyncManyToMany(current, desired, x => x.Id);
 
-        Assert.Equal(2, current.Count);
-        Assert.Contains(current, x => x.Id == 2 && ReferenceEquals(x, keep));
-        Assert.Contains(current, x => x.Id == 3);
-        Assert.DoesNotContain(current, x => x.Id == 1);
+        using (Assert.Multiple())
+        {
+            await Assert.That(current).Count().IsEqualTo(2);
+            await Assert.That(current).Contains(x => x.Id == 2 && ReferenceEquals(x, keep));
+            await Assert.That(current).Contains(x => x.Id == 3);
+            await Assert.That(current).DoesNotContain(x => x.Id == 1);
+        }
     }
 
-    [Fact]
-    public void CollectionSyncHelper_SyncManyToMany_HandlesEmptyDesired()
+    [Test]
+    public async Task CollectionSyncHelper_SyncManyToMany_HandlesEmptyDesired()
     {
         var current = new List<TagItem> { new(1, "A"), new(2, "B") };
 
         CollectionSyncHelper.SyncManyToMany(current, [], x => x.Id);
 
-        Assert.Empty(current);
+        await Assert.That(current).IsEmpty();
     }
 
-    [Theory]
-    [InlineData(0, 0, 1, PaginationHelper.DefaultPageSize)]
-    [InlineData(-5, 500, 1, PaginationHelper.MaxPageSize)]
-    [InlineData(3, 15, 3, 15)]
-    public void PaginationHelper_Normalize_ClampsBounds(int page, int size, int expectedPage, int expectedSize)
+    [Test]
+    [Arguments(0, 0, 1, PaginationHelper.DefaultPageSize)]
+    [Arguments(-5, 500, 1, PaginationHelper.MaxPageSize)]
+    [Arguments(3, 15, 3, 15)]
+    public async Task PaginationHelper_Normalize_ClampsBounds(int page, int size, int expectedPage, int expectedSize)
     {
         var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, size);
 
-        Assert.Equal(expectedPage, normalizedPage);
-        Assert.Equal(expectedSize, normalizedSize);
+        using (Assert.Multiple())
+        {
+            await Assert.That(normalizedPage).IsEqualTo(expectedPage);
+            await Assert.That(normalizedSize).IsEqualTo(expectedSize);
+        }
     }
 
-    [Fact]
-    public void PagedResult_ComputesTotalPagesAndNavigationFlags()
+    [Test]
+    [Arguments(1, 2, 5, 3, false, true)]
+    [Arguments(3, 2, 5, 3, true, false)]
+    [Arguments(1, 20, 0, 1, false, false)]
+    public async Task PagedResult_ComputesTotalPagesAndNavigationFlags(
+        int page,
+        int pageSize,
+        int totalCount,
+        int expectedTotalPages,
+        bool expectedHasPrevious,
+        bool expectedHasNext)
     {
-        var page1 = new PagedResult<int>([1, 2], Page: 1, PageSize: 2, TotalCount: 5);
-        Assert.Equal(3, page1.TotalPages);
-        Assert.False(page1.HasPreviousPage);
-        Assert.True(page1.HasNextPage);
+        var result = new PagedResult<int>([], Page: page, PageSize: pageSize, TotalCount: totalCount);
 
-        var page3 = new PagedResult<int>([5], Page: 3, PageSize: 2, TotalCount: 5);
-        Assert.True(page3.HasPreviousPage);
-        Assert.False(page3.HasNextPage);
-
-        var empty = new PagedResult<int>([], Page: 1, PageSize: 20, TotalCount: 0);
-        Assert.Equal(1, empty.TotalPages);
-        Assert.False(empty.HasPreviousPage);
-        Assert.False(empty.HasNextPage);
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.TotalPages).IsEqualTo(expectedTotalPages);
+            await Assert.That(result.HasPreviousPage).IsEqualTo(expectedHasPrevious);
+            await Assert.That(result.HasNextPage).IsEqualTo(expectedHasNext);
+        }
     }
 }

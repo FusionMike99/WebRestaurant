@@ -1,130 +1,134 @@
 using System.Net;
 using WebApplicationRestaurant.IntegrationTests.Fixtures;
-using Xunit;
 
 namespace WebApplicationRestaurant.IntegrationTests;
 
-public sealed class SecurityAndHealthIntegrationTests
+[ClassDataSource<RestaurantWebApplicationFactory>(Shared = SharedType.PerClass)]
+[NotInParallel]
+public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFactory factory)
 {
-    [Theory]
-    [InlineData("/")]
-    [InlineData("/Administration/Users")]
-    [InlineData("/Administration/Roles")]
-    [InlineData("/Administration/Categories")]
-    [InlineData("/Administration/Dishes")]
-    [InlineData("/Administration/Ingredients")]
-    [InlineData("/Administration/ChangingOrderIngredientsStatuses")]
-    [InlineData("/RestaurantAdministration/MenuPlans")]
-    [InlineData("/RestaurantAdministration/Schedules")]
-    [InlineData("/Waiter/BookingTables")]
-    [InlineData("/Waiter/Ordering")]
-    [InlineData("/Waiter/ChangingOrderStatuses")]
-    [InlineData("/Cooker/ChangingDishStatuses")]
-    [InlineData("/Cooker/OrderingIngredients")]
+    [Test]
+    [Arguments("/")]
+    [Arguments("/Administration/Users")]
+    [Arguments("/Administration/Roles")]
+    [Arguments("/Administration/Categories")]
+    [Arguments("/Administration/Dishes")]
+    [Arguments("/Administration/Ingredients")]
+    [Arguments("/Administration/ChangingOrderIngredientsStatuses")]
+    [Arguments("/RestaurantAdministration/MenuPlans")]
+    [Arguments("/RestaurantAdministration/Schedules")]
+    [Arguments("/Waiter/BookingTables")]
+    [Arguments("/Waiter/Ordering")]
+    [Arguments("/Waiter/ChangingOrderStatuses")]
+    [Arguments("/Cooker/ChangingDishStatuses")]
+    [Arguments("/Cooker/OrderingIngredients")]
     public async Task AnonymousRequests_ToProtectedEndpoints_RedirectToLogin(string url)
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = factory.CreateNoRedirectClient();
 
         var response = await client.GetAsync(url);
 
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Contains("/Account/Login", response.Headers.Location?.ToString(), StringComparison.OrdinalIgnoreCase);
+        using (Assert.Multiple())
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+            await Assert.That(response.Headers.Location?.ToString())
+                .Contains("/Account/Login", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
-    [Theory]
-    [InlineData("waiter1", "Waiter123", "/Administration/Users")]
-    [InlineData("waiter1", "Waiter123", "/RestaurantAdministration/MenuPlans")]
-    [InlineData("waiter1", "Waiter123", "/Cooker/ChangingDishStatuses")]
-    [InlineData("cooker1", "Cooker123", "/Administration/Categories")]
-    [InlineData("cooker1", "Cooker123", "/Waiter/Ordering")]
-    [InlineData("adminRes1", "Admin123", "/Administration/Users")]
-    [InlineData("adminIS1", "Admin123", "/RestaurantAdministration/Schedules")]
+    [Test]
+    [Arguments("waiter1", "Waiter123", "/Administration/Users")]
+    [Arguments("waiter1", "Waiter123", "/RestaurantAdministration/MenuPlans")]
+    [Arguments("waiter1", "Waiter123", "/Cooker/ChangingDishStatuses")]
+    [Arguments("cooker1", "Cooker123", "/Administration/Categories")]
+    [Arguments("cooker1", "Cooker123", "/Waiter/Ordering")]
+    [Arguments("adminRes1", "Admin123", "/Administration/Users")]
+    [Arguments("adminIS1", "Admin123", "/RestaurantAdministration/Schedules")]
     public async Task CrossRoleAccess_IsDenied(string userName, string password, string forbiddenUrl)
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync(userName, password);
 
         var response = await client.GetAsync(forbiddenUrl);
 
-        Assert.True(
-            response.StatusCode == HttpStatusCode.Forbidden
+        var isDenied = response.StatusCode == HttpStatusCode.Forbidden
             || (response.StatusCode == HttpStatusCode.Redirect
-                && response.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true),
-            $"Expected Forbidden or redirect to AccessDenied, got {(int)response.StatusCode} ({response.Headers.Location}).");
+                && response.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true);
+
+        await Assert.That(isDenied)
+            .IsTrue()
+            .Because($"Expected Forbidden or redirect to AccessDenied, got {(int)response.StatusCode} ({response.Headers.Location}).");
     }
 
-    [Theory]
-    [InlineData("adminIS1", "Admin123", "/Administration/Users")]
-    [InlineData("adminIS1", "Admin123", "/Administration/Categories")]
-    [InlineData("adminIS1", "Admin123", "/Administration/Dishes")]
-    [InlineData("adminIS1", "Admin123", "/Administration/Roles")]
-    [InlineData("adminRes1", "Admin123", "/RestaurantAdministration/MenuPlans")]
-    [InlineData("adminRes1", "Admin123", "/RestaurantAdministration/Schedules")]
-    [InlineData("waiter1", "Waiter123", "/Waiter/BookingTables")]
-    [InlineData("waiter1", "Waiter123", "/Waiter/Ordering")]
-    [InlineData("waiter1", "Waiter123", "/Waiter/ChangingOrderStatuses")]
-    [InlineData("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses")]
-    [InlineData("cooker1", "Cooker123", "/Cooker/OrderingIngredients")]
+    [Test]
+    [Arguments("adminIS1", "Admin123", "/Administration/Users")]
+    [Arguments("adminIS1", "Admin123", "/Administration/Categories")]
+    [Arguments("adminIS1", "Admin123", "/Administration/Dishes")]
+    [Arguments("adminIS1", "Admin123", "/Administration/Roles")]
+    [Arguments("adminRes1", "Admin123", "/RestaurantAdministration/MenuPlans")]
+    [Arguments("adminRes1", "Admin123", "/RestaurantAdministration/Schedules")]
+    [Arguments("waiter1", "Waiter123", "/Waiter/BookingTables")]
+    [Arguments("waiter1", "Waiter123", "/Waiter/Ordering")]
+    [Arguments("waiter1", "Waiter123", "/Waiter/ChangingOrderStatuses")]
+    [Arguments("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses")]
+    [Arguments("cooker1", "Cooker123", "/Cooker/OrderingIngredients")]
     public async Task AuthorizedRoleAccess_ReturnsOk(string userName, string password, string allowedUrl)
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync(userName, password);
 
         var response = await client.GetAsync(allowedUrl);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Theory]
-    [InlineData("adminIS1", "Admin123", "/Account/Logout")]
-    [InlineData("adminIS1", "Admin123", "/Administration/Categories/Create")]
-    [InlineData("waiter1", "Waiter123", "/Waiter/Ordering/AddToCart")]
-    [InlineData("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses/ChangeStatus")]
+    [Test]
+    [Arguments("adminIS1", "Admin123", "/Account/Logout")]
+    [Arguments("adminIS1", "Admin123", "/Administration/Categories/Create")]
+    [Arguments("waiter1", "Waiter123", "/Waiter/Ordering/AddToCart")]
+    [Arguments("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses/ChangeStatus")]
     public async Task PostWithoutAntiForgeryToken_ReturnsBadRequest(string userName, string password, string url)
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync(userName, password);
 
         using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["Name"] = "Test" });
         var response = await client.PostAsync(url, content);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
-    [Theory]
-    [InlineData("adminIS1", "Admin123", "/Account/Logout")]
-    [InlineData("adminIS1", "Admin123", "/Administration/ChangingOrderIngredientsStatuses/CloseOrder/1")]
-    [InlineData("waiter1", "Waiter123", "/Waiter/Ordering/ClearCart")]
-    [InlineData("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses/ChangeStatus")]
+    [Test]
+    [Arguments("adminIS1", "Admin123", "/Account/Logout")]
+    [Arguments("adminIS1", "Admin123", "/Administration/ChangingOrderIngredientsStatuses/CloseOrder/1")]
+    [Arguments("waiter1", "Waiter123", "/Waiter/Ordering/ClearCart")]
+    [Arguments("cooker1", "Cooker123", "/Cooker/ChangingDishStatuses/ChangeStatus")]
     public async Task GetRequests_ToStateChangingActions_AreRejected(string userName, string password, string url)
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = await factory.CreateAuthenticatedClientAsync(userName, password);
 
         var response = await client.GetAsync(url);
 
-        Assert.True(
-            response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed,
-            $"Expected 404 or 405 for GET {url}, got {(int)response.StatusCode}.");
+        await Assert.That(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            .IsTrue()
+            .Because($"Expected 404 or 405 for GET {url}, got {(int)response.StatusCode}.");
     }
 
-    [Fact]
+    [Test]
     public async Task Responses_IncludeSecurityHeaders_AndHealthEndpointsReturnOkAnonymously()
     {
-        await using var factory = new RestaurantWebApplicationFactory();
         using var client = factory.CreateNoRedirectClient();
 
         var loginResponse = await client.GetAsync("/Account/Login");
-        Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
-        Assert.Equal("nosniff", loginResponse.Headers.GetValues("X-Content-Type-Options").Single());
-        Assert.Equal("DENY", loginResponse.Headers.GetValues("X-Frame-Options").Single());
-        Assert.True(loginResponse.Headers.Contains("Referrer-Policy"));
-        Assert.True(loginResponse.Headers.Contains("Content-Security-Policy"));
-
         var live = await client.GetAsync("/health/live");
         var ready = await client.GetAsync("/health/ready");
-        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(loginResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(loginResponse.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+            await Assert.That(loginResponse.Headers.GetValues("X-Frame-Options").Single()).IsEqualTo("DENY");
+            await Assert.That(loginResponse.Headers.Contains("Referrer-Policy")).IsTrue();
+            await Assert.That(loginResponse.Headers.Contains("Content-Security-Policy")).IsTrue();
+            await Assert.That(live.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(ready.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
     }
 }

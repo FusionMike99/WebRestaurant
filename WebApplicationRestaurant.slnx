@@ -1,0 +1,17 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/WebApplicationRestaurant.Application/WebApplicationRestaurant.Application.csproj" />
+    <Project Path="src/WebApplicationRestaurant.Domain/WebApplicationRestaurant.Domain.csproj" />
+    <Project Path="src/WebApplicationRestaurant.Infrastructure/WebApplicationRestaurant.Infrastructure.csproj" />
+    <Project Path="src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WebApplicationRestaurant.IntegrationTests/WebApplicationRestaurant.IntegrationTests.csproj" />
+    <Project Path="tests/WebApplicationRestaurant.UnitTests/WebApplicationRestaurant.UnitTests.csproj" />
+  </Folder>
+</Solution>

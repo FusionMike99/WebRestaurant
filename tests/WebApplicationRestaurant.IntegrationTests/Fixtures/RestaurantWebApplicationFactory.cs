@@ -107,6 +107,12 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
         return match.Groups["token"].Value;
     }
 
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        await _connection.DisposeAsync();
+    }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
