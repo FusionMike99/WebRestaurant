@@ -4,6 +4,14 @@ description: "Reviews MSBuild project files (.csproj, .props, .targets, .sln) fo
 mainAgent: true
 subagent: true
 model: inherit
+skills:
+  - skills/msbuild-antipatterns
+  - skills/msbuild-modernization
+  - skills/directory-build-organization
+  - skills/check-bin-obj-clash
+  - skills/incremental-build
+  - skills/copy-to-output-directory
+  - skills/extension-points
 ---
 
 # MSBuild Code Review Agent

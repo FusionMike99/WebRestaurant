@@ -29,6 +29,13 @@ This repository vendors curated skills, custom agents, and MCP configuration tai
 - `code-testing` (`plugins/dotnet-test/skills/code-testing/`) — Designing, generating, and fixing tests.
 - `run-tests` (`plugins/dotnet-test/skills/run-tests/`) — Running/filtering `dotnet test` and collecting coverage.
 - `test-anti-patterns` (`plugins/dotnet-test/skills/test-anti-patterns/`) — Auditing test suites for anti-patterns.
+- `msbuild-antipatterns` (`plugins/dotnet-msbuild/skills/msbuild-antipatterns/`) — MSBuild anti-pattern catalog with detection rules and fix recipes.
+- `msbuild-modernization` (`plugins/dotnet-msbuild/skills/msbuild-modernization/`) — Legacy to SDK-style MSBuild migration guidance.
+- `directory-build-organization` (`plugins/dotnet-msbuild/skills/directory-build-organization/`) — `Directory.Build.props`/`targets` and CPM organization.
+- `check-bin-obj-clash` (`plugins/dotnet-msbuild/skills/check-bin-obj-clash/`) — Output path (`bin`/`obj`) conflict detection.
+- `incremental-build` (`plugins/dotnet-msbuild/skills/incremental-build/`) — Incremental build correctness (`Inputs`/`Outputs`).
+- `copy-to-output-directory` (`plugins/dotnet-msbuild/skills/copy-to-output-directory/`) — `CopyToOutputDirectory` mode selection.
+- `extension-points` (`plugins/dotnet-msbuild/skills/extension-points/`) — NuGet `build/` and `buildTransitive/` forwarding and packed layout rules.
 
 ## Custom Agents
 
