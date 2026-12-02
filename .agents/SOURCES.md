@@ -32,13 +32,8 @@ This repository vendors curated skills, custom agents, and MCP configuration tai
 
 ## Custom Agents
 
-All custom agents are sourced from [`dotnet/skills`](https://github.com/dotnet/skills) (`c227688ed14de4467e3e45f95dc69a94e905e219`, MIT) and provided in both formats:
+All custom agents are sourced from [`dotnet/skills`](https://github.com/dotnet/skills) (`c227688ed14de4467e3e45f95dc69a94e905e219`, MIT) and adapted for **Google Antigravity (`.agents/agents/*.md`)** (YAML frontmatter with `mainAgent`, `subagent`, `model`, `skills`, without Copilot-specific `tools:` names):
 
-- **Google Antigravity (`.agents/agents/*.md`)** — adapted YAML frontmatter (`mainAgent`, `subagent`, `model`, `skills`, no incompatible Copilot `tools:` names):
-  - [`.agents/agents/optimizing-dotnet-performance.md`](./agents/optimizing-dotnet-performance.md)
-  - [`.agents/agents/test-engineer.md`](./agents/test-engineer.md)
-  - [`.agents/agents/msbuild-code-review.md`](./agents/msbuild-code-review.md)
-- **GitHub Copilot / VS Code / IDEs (`.github/agents/*.agent.md`)** — upstream `.agent.md` files:
-  - [`.github/agents/optimizing-dotnet-performance.agent.md`](../.github/agents/optimizing-dotnet-performance.agent.md)
-  - [`.github/agents/test-engineer.agent.md`](../.github/agents/test-engineer.agent.md)
-  - [`.github/agents/msbuild-code-review.agent.md`](../.github/agents/msbuild-code-review.agent.md)
+- [`.agents/agents/optimizing-dotnet-performance.md`](./agents/optimizing-dotnet-performance.md)
+- [`.agents/agents/test-engineer.md`](./agents/test-engineer.md)
+- [`.agents/agents/msbuild-code-review.md`](./agents/msbuild-code-review.md)
