@@ -5,6 +5,7 @@ using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Observability;
 using WebApplicationRestaurant.Domain.Entities;
+using WebApplicationRestaurant.Domain.Enums;
 
 namespace WebApplicationRestaurant.Application.Services.Tables;
 
@@ -12,7 +13,7 @@ public interface ITableReservationService
 {
     Task<PagedResult<PlaceListItemDto>> GetPlacesPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<PlaceOptionDto>> GetAvailablePlacesForOrderAsync(CancellationToken cancellationToken = default);
-    Task<PlaceDetailsDto?> GetPlaceDetailsAsync(int id, CancellationToken cancellationToken = default);
+    Task<PlaceDetailsDto?> GetPlaceDetailsAsync(int id, int page = 1, int pageSize = PaginationHelper.DefaultPageSize, CancellationToken cancellationToken = default);
     Task<PlaceEditDto?> GetPlaceForEditAsync(int id, CancellationToken cancellationToken = default);
     Task<Result<int>> CreatePlaceAsync(PlaceEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> UpdatePlaceAsync(PlaceEditDto dto, CancellationToken cancellationToken = default);
@@ -23,21 +24,24 @@ public interface ITableReservationService
 
 public sealed class TableReservationService(
     IApplicationDbContext context,
-    TimeProvider timeProvider,
+    IRestaurantClock clock,
     ILogger<TableReservationService> logger) : ITableReservationService
 {
+    public static readonly TimeSpan ReservationDuration = TimeSpan.FromHours(2);
+
     public async Task<PagedResult<PlaceListItemDto>> GetPlacesPageAsync(
         int page,
         int pageSize,
         CancellationToken cancellationToken = default)
     {
         var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
-        var now = timeProvider.GetUtcNow();
+        var now = clock.UtcNow;
 
         var query = context.Places
             .AsNoTracking()
             .Where(p => !p.IsArchived)
-            .OrderBy(p => p.Number);
+            .OrderBy(p => p.Number)
+            .ThenBy(p => p.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var places = await query
@@ -51,8 +55,9 @@ public sealed class TableReservationService(
             ? []
             : await context.Reservations
                 .AsNoTracking()
-                .Where(r => placeIds.Contains(r.PlaceId) && r.IsActive)
+                .Where(r => placeIds.Contains(r.PlaceId) && r.IsActive && r.ReserveEndTime >= now)
                 .OrderBy(r => r.ReserveTime)
+                .ThenBy(r => r.Id)
                 .Select(r => new { r.PlaceId, r.ReserveTime, r.ReserverName })
                 .ToListAsync(cancellationToken);
 
@@ -63,14 +68,13 @@ public sealed class TableReservationService(
         var items = places.Select(p =>
         {
             var placeReservations = reservationsByPlace.GetValueOrDefault(p.Id, []);
-            var upcoming = placeReservations.FirstOrDefault(r => r.ReserveTime >= now)
-                ?? placeReservations.FirstOrDefault();
+            var next = placeReservations.FirstOrDefault();
             return new PlaceListItemDto(
                 p.Id,
                 p.Number,
                 placeReservations.Count,
-                upcoming?.ReserveTime,
-                upcoming?.ReserverName);
+                next?.ReserveTime,
+                next?.ReserverName);
         }).ToList();
 
         return new PagedResult<PlaceListItemDto>(items, normalizedPage, normalizedSize, totalCount);
@@ -81,10 +85,15 @@ public sealed class TableReservationService(
             .AsNoTracking()
             .Where(p => !p.IsArchived)
             .OrderBy(p => p.Number)
+            .ThenBy(p => p.Id)
             .Select(p => new PlaceOptionDto(p.Id, p.Number))
             .ToListAsync(cancellationToken);
 
-    public async Task<PlaceDetailsDto?> GetPlaceDetailsAsync(int id, CancellationToken cancellationToken = default)
+    public async Task<PlaceDetailsDto?> GetPlaceDetailsAsync(
+        int id,
+        int page = 1,
+        int pageSize = PaginationHelper.DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
         var place = await context.Places
             .AsNoTracking()
@@ -97,11 +106,18 @@ public sealed class TableReservationService(
             return null;
         }
 
-        var reservations = await context.Reservations
+        var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = context.Reservations
             .AsNoTracking()
             .Where(r => r.PlaceId == place.Id)
             .OrderByDescending(r => r.IsActive)
-            .ThenBy(r => r.ReserveTime)
+            .ThenByDescending(r => r.ReserveTime)
+            .ThenByDescending(r => r.Id);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var reservations = await query
+            .Skip((normalizedPage - 1) * normalizedSize)
+            .Take(normalizedSize)
             .Select(r => new ReservationListItemDto(
                 r.Id,
                 r.PlaceId,
@@ -112,14 +128,17 @@ public sealed class TableReservationService(
                 r.CreatedAt))
             .ToListAsync(cancellationToken);
 
-        return new PlaceDetailsDto(place.Id, place.Number, reservations);
+        return new PlaceDetailsDto(
+            place.Id,
+            place.Number,
+            new PagedResult<ReservationListItemDto>(reservations, normalizedPage, normalizedSize, totalCount));
     }
 
     public async Task<PlaceEditDto?> GetPlaceForEditAsync(int id, CancellationToken cancellationToken = default) =>
         await context.Places
             .AsNoTracking()
             .Where(p => p.Id == id && !p.IsArchived)
-            .Select(p => new PlaceEditDto { Id = p.Id, Number = p.Number })
+            .Select(p => new PlaceEditDto { Id = p.Id, Version = p.Version, Number = p.Number })
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<Result<int>> CreatePlaceAsync(PlaceEditDto dto, CancellationToken cancellationToken = default)
@@ -130,7 +149,7 @@ public sealed class TableReservationService(
         }
 
         var duplicateExists = await context.Places.AsNoTracking()
-            .AnyAsync(p => p.Number == dto.Number, cancellationToken);
+            .AnyAsync(p => !p.IsArchived && p.Number == dto.Number, cancellationToken);
         if (duplicateExists)
         {
             return Result<int>.ValidationError($"Столик №{dto.Number} вже існує.");
@@ -138,7 +157,14 @@ public sealed class TableReservationService(
 
         var place = new Place { Number = dto.Number, IsArchived = false };
         context.Places.Add(place);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError($"Столик №{dto.Number} вже існує.");
+        }
 
         return Result<int>.Ok(place.Id);
     }
@@ -158,12 +184,13 @@ public sealed class TableReservationService(
         }
 
         var duplicateExists = await context.Places.AsNoTracking()
-            .AnyAsync(p => p.Id != dto.Id && p.Number == dto.Number, cancellationToken);
+            .AnyAsync(p => !p.IsArchived && p.Id != dto.Id && p.Number == dto.Number, cancellationToken);
         if (duplicateExists)
         {
             return Result.ValidationError($"Столик №{dto.Number} вже існує.");
         }
 
+        context.SetOriginalVersion(place, dto.Version);
         place.Number = dto.Number;
 
         try
@@ -173,6 +200,10 @@ public sealed class TableReservationService(
         catch (DbUpdateConcurrencyException)
         {
             return Result.Conflict("Дані столика були змінені іншим користувачем.");
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError($"Столик №{dto.Number} вже існує.");
         }
 
         return Result.Ok();
@@ -185,6 +216,21 @@ public sealed class TableReservationService(
         if (place is null)
         {
             return Result.NotFound();
+        }
+
+        var now = clock.UtcNow;
+        var hasOpenOrders = await context.Orders.AsNoTracking()
+            .AnyAsync(o => o.PlaceId == id && o.Status == CustomerOrderStatus.Open, cancellationToken);
+        if (hasOpenOrders)
+        {
+            return Result.ValidationError("Неможливо видалити столик, поки на ньому є відкриті замовлення.");
+        }
+
+        var hasActiveFutureReservations = await context.Reservations.AsNoTracking()
+            .AnyAsync(r => r.PlaceId == id && r.IsActive && r.ReserveEndTime >= now, cancellationToken);
+        if (hasActiveFutureReservations)
+        {
+            return Result.ValidationError("Неможливо видалити столик, поки на ньому є активні бронювання.");
         }
 
         var hasReferences = await context.Orders.AsNoTracking().AnyAsync(o => o.PlaceId == id, cancellationToken)
@@ -211,6 +257,11 @@ public sealed class TableReservationService(
             return Result<int>.ValidationError("Ім'я гостя є обов'язковим.");
         }
 
+        if (!dto.ReserveTime.HasValue)
+        {
+            return Result<int>.ValidationError("Час бронювання є обов'язковим.");
+        }
+
         var place = await context.Places
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == dto.PlaceId && !p.IsArchived, cancellationToken);
@@ -219,17 +270,21 @@ public sealed class TableReservationService(
             return Result<int>.NotFound("Столик не знайдено.");
         }
 
-        var reserveTimeUtc = dto.ReserveTime.ToUniversalTime();
-        var windowStart = reserveTimeUtc.AddHours(-2);
-        var windowEnd = reserveTimeUtc.AddHours(2);
+        var reserveTimeUtc = clock.ToUtc(dto.ReserveTime.Value);
+        if (reserveTimeUtc < clock.UtcNow.AddMinutes(-5))
+        {
+            return Result<int>.ValidationError("Час бронювання не може бути у минулому.");
+        }
+
+        var reserveEndUtc = reserveTimeUtc.Add(ReservationDuration);
 
         var hasConflict = await context.Reservations
             .AsNoTracking()
             .AnyAsync(
                 r => r.PlaceId == dto.PlaceId
                      && r.IsActive
-                     && r.ReserveTime >= windowStart
-                     && r.ReserveTime <= windowEnd,
+                     && r.ReserveTime <= reserveEndUtc
+                     && r.ReserveEndTime >= reserveTimeUtc,
                 cancellationToken);
 
         if (hasConflict)
@@ -242,12 +297,20 @@ public sealed class TableReservationService(
             PlaceId = place.Id,
             ReserverName = reserverName,
             ReserveTime = reserveTimeUtc,
+            ReserveEndTime = reserveEndUtc,
             IsActive = true,
-            CreatedAt = timeProvider.GetUtcNow()
+            CreatedAt = clock.UtcNow
         };
 
         context.Reservations.Add(reservation);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError("На цей час столик вже заброньовано (конфлікт у межах 2 годин).");
+        }
 
         logger.TableBooked(reservation.Id, place.Id, place.Number, reservation.ReserveTime);
         RestaurantTelemetry.TableReservations.Add(1, new KeyValuePair<string, object?>("action", "booked"));

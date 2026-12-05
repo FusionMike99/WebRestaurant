@@ -52,7 +52,12 @@ public sealed record OrderDetailsDto(
     CustomerOrderStatus Status,
     int TableNumber,
     string WaiterFullName,
-    IReadOnlyList<OrderItemDetailsDto> Items);
+    IReadOnlyList<OrderItemDetailsDto> Items)
+{
+    public bool CanCancel =>
+        Status == CustomerOrderStatus.Open
+        && Items.All(i => i.Status == DishPreparationStatus.Awaiting);
+}
 
 public sealed record KitchenDishItemDto(
     int OrderId,
@@ -69,7 +74,7 @@ public sealed class CreateIngredientOrderDto
     [Required(ErrorMessage = "Дата замовлення є обов'язковою.")]
     [DataType(DataType.Date)]
     [Display(Name = "Дата замовлення")]
-    public DateOnly OrderDate { get; set; }
+    public DateOnly? OrderDate { get; set; }
 }
 
 public sealed record IngredientOrderListItemDto(

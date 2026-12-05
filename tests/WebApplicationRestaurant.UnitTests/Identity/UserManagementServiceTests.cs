@@ -641,6 +641,46 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
         }
     }
 
+    [Test]
+    public async Task DeleteUserAsync_RejectsSelfDeletionAndLastAdminISDeletion()
+    {
+        var adminId = await CreateSeedUserAsync("only_admin", "onlyadmin@test.local", "Адмін", "Головний", roles: [AppRoles.AdminIS]);
+        var service = fixture.CreateService();
+
+        var selfDelete = await service.DeleteUserAsync(adminId, actorUserId: adminId);
+        var lastAdminDelete = await service.DeleteUserAsync(adminId, actorUserId: "other-actor");
+        var stripLastAdminRole = await service.UpdateUserRolesAsync(adminId, [], actorUserId: adminId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(selfDelete.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(lastAdminDelete.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(stripLastAdminRole.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
+
+    [Test]
+    public async Task UnlockUserAsync_ClearsLockoutAndIsWaiterAsync_DetectsRole()
+    {
+        var waiterId = await CreateSeedUserAsync("locked_waiter", "lw@test.local", "Олег", "Заблокований", roles: [AppRoles.Waiter]);
+        var user = await fixture.UserManager.FindByIdAsync(waiterId);
+        await fixture.UserManager.SetLockoutEndDateAsync(user!, DateTimeOffset.UtcNow.AddMinutes(10));
+
+        var service = fixture.CreateService();
+        var isWaiter = await service.IsWaiterAsync(waiterId);
+        var notWaiter = await service.IsWaiterAsync("missing-user");
+        var unlockResult = await service.UnlockUserAsync(waiterId);
+        var reloaded = await fixture.UserManager.FindByIdAsync(waiterId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(isWaiter).IsTrue();
+            await Assert.That(notWaiter).IsFalse();
+            await Assert.That(unlockResult.IsSuccess).IsTrue();
+            await Assert.That(reloaded!.LockoutEnd).IsNull();
+        }
+    }
+
     private FailingUserManager CreateFailingUserManager(
         bool failDelete = false,
         bool failAddToRoles = false,

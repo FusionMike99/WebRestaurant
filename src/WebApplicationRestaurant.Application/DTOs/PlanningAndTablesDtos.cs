@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using WebApplicationRestaurant.Application.Common;
 
 namespace WebApplicationRestaurant.Application.DTOs;
 
@@ -18,13 +19,15 @@ public sealed class MenuPlanEditDto
 {
     public int Id { get; set; }
 
+    [Required(ErrorMessage = "Дата початку плану є обов'язковою.")]
     [Display(Name = "Дата початку плану")]
     [DataType(DataType.Date)]
-    public DateOnly PlanStartDate { get; set; }
+    public DateOnly? PlanStartDate { get; set; }
 
+    [Required(ErrorMessage = "Дата закінчення плану є обов'язковою.")]
     [Display(Name = "Дата закінчення плану")]
     [DataType(DataType.Date)]
-    public DateOnly PlanEndDate { get; set; }
+    public DateOnly? PlanEndDate { get; set; }
 }
 
 public sealed class MenuDishesEditDto
@@ -54,9 +57,10 @@ public sealed class ScheduleEditDto
 {
     public int Id { get; set; }
 
+    [Required(ErrorMessage = "Дата роботи є обов'язковою.")]
     [Display(Name = "Дата роботи")]
     [DataType(DataType.Date)]
-    public DateOnly WorkingDate { get; set; }
+    public DateOnly? WorkingDate { get; set; }
 
     [Required(ErrorMessage = "Оберіть офіціанта.")]
     [Display(Name = "Офіціант")]
@@ -93,11 +97,12 @@ public sealed record PlaceListItemDto(
 public sealed record PlaceDetailsDto(
     int Id,
     int Number,
-    IReadOnlyList<ReservationListItemDto> Reservations);
+    PagedResult<ReservationListItemDto> Reservations);
 
 public sealed class PlaceEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Range(1, 10000, ErrorMessage = "Номер столика має бути додатним.")]
     [Display(Name = "Номер столика")]
@@ -116,5 +121,5 @@ public sealed class CreateReservationDto
 
     [Required(ErrorMessage = "Час бронювання є обов'язковим.")]
     [Display(Name = "Час бронювання")]
-    public DateTimeOffset ReserveTime { get; set; }
+    public DateTime? ReserveTime { get; set; }
 }

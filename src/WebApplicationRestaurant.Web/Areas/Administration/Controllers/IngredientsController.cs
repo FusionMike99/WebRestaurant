@@ -14,7 +14,8 @@ namespace WebApplicationRestaurant.Web.Areas.Administration.Controllers;
 [Authorize(Policy = AppPolicies.AdminIS)]
 public sealed class IngredientsController(
     IIngredientService ingredientService,
-    ILookupService<IngredientUnit> ingredientUnitService) : Controller
+    ILookupService<IngredientUnit> ingredientUnitService,
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
@@ -36,7 +37,7 @@ public sealed class IngredientsController(
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
         await PopulateUnitsAsync(null, cancellationToken);
-        return View(new IngredientEditDto());
+        return View(new IngredientEditDto { DeliveryDate = clock.Today });
     }
 
     [HttpPost]

@@ -130,13 +130,61 @@ public sealed class DomainEntitiesTests
             await Assert.That(item.CookerUserId).IsEqualTo("cook-1");
         }
 
-        var ready = item.TryTransitionStatus(DishPreparationStatus.Ready, "cook-2");
+        var readyByOtherCook = item.TryTransitionStatus(DishPreparationStatus.Ready, "cook-2");
+        using (Assert.Multiple())
+        {
+            await Assert.That(readyByOtherCook).IsFalse();
+            await Assert.That(item.Status).IsEqualTo(DishPreparationStatus.Accepted);
+            await Assert.That(item.CookerUserId).IsEqualTo("cook-1");
+        }
+
+        var ready = item.TryTransitionStatus(DishPreparationStatus.Ready, "cook-1");
         using (Assert.Multiple())
         {
             await Assert.That(ready).IsTrue();
             await Assert.That(item.Status).IsEqualTo(DishPreparationStatus.Ready);
-            await Assert.That(item.CookerUserId).IsEqualTo("cook-2");
+            await Assert.That(item.CookerUserId).IsEqualTo("cook-1");
             await Assert.That(DishPreparationStatusTransitions.NextStatus(item.Status)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Ingredient_Consume_SubtractsQuantityAndRejectsNonPositiveOrInsufficient()
+    {
+        var ingredient = new Ingredient { Count = 5m };
+
+        ingredient.Consume(1.5m);
+        await Assert.That(ingredient.Count).IsEqualTo(3.5m);
+
+        await Assert.That(() => ingredient.Consume(0m)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => ingredient.Consume(4m)).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task Order_TryCancel_SucceedsOnlyWhenOpenAndAllItemsAwaiting()
+    {
+        var cancelledAt = new DateTimeOffset(2026, 12, 1, 15, 0, 0, TimeSpan.Zero);
+        var awaitingOrder = new Order
+        {
+            Status = CustomerOrderStatus.Open,
+            Items = [new OrderItem { DishId = 1, Status = DishPreparationStatus.Awaiting }]
+        };
+        var inProgressOrder = new Order
+        {
+            Status = CustomerOrderStatus.Open,
+            Items = [new OrderItem { DishId = 1, Status = DishPreparationStatus.Accepted }]
+        };
+
+        var cancelledOk = awaitingOrder.TryCancel(cancelledAt);
+        var cancelledFail = inProgressOrder.TryCancel(cancelledAt);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(cancelledOk).IsTrue();
+            await Assert.That(awaitingOrder.Status).IsEqualTo(CustomerOrderStatus.Cancelled);
+            await Assert.That(awaitingOrder.FinishTime).IsEqualTo(cancelledAt);
+            await Assert.That(cancelledFail).IsFalse();
+            await Assert.That(inProgressOrder.Status).IsEqualTo(CustomerOrderStatus.Open);
         }
     }
 

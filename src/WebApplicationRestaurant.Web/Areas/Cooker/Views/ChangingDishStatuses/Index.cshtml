@@ -39,6 +39,7 @@ else
                         </td>
                         <td>@(string.IsNullOrWhiteSpace(item.CookerFullName) ? "Не призначено" : item.CookerFullName)</td>
                         <td class="text-end text-nowrap">
+                            <a asp-action="Recipe" asp-route-id="@item.DishId" class="btn btn-outline-info btn-sm me-1">Рецепт</a>
                             @if (item.NextStatus is not null)
                             {
                                 <form asp-action="ChangeStatus" method="post" class="d-inline">

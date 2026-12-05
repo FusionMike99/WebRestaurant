@@ -1,3 +1,4 @@
+@inject IRestaurantClock RestaurantClock
 @model IngredientOrderDetailsDto
 @{
     ViewData["Title"] = $"Замовлення інгредієнтів №{Model.Id}";
@@ -25,7 +26,7 @@
             </dd>
 
             <dt class="col-sm-3">Дата створення</dt>
-            <dd class="col-sm-9">@Model.CreateDate.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</dd>
+            <dd class="col-sm-9">@RestaurantClock.ToRestaurantTime(Model.CreateDate).ToString("dd.MM.yyyy HH:mm")</dd>
 
             <dt class="col-sm-3">Бажана дата доставки</dt>
             <dd class="col-sm-9">@Model.OrderDate.ToString("dd.MM.yyyy")</dd>

@@ -37,14 +37,15 @@ WebRestaurant/
 - **Restaurant Administrator (`adminRes` — `Areas/RestaurantAdministration`)**
   - Manage non-overlapping date-ranged menu plans and dish assignments
   - Manage waiter shift schedules and table assignments
+  - Manage restaurant hall tables (`Places`) with protection against archiving tables with open orders or active bookings
 - **Waiter (`waiter` — `Areas/Waiter`)**
   - View today's assigned tables on the home dashboard (supports multi-role accounts)
-  - Manage tables and multi-slot table reservations with cancellation history
-  - Take customer orders with session-backed DTO cart and server-side price/total calculation
-  - Track kitchen preparation progress and close completed orders (ownership-enforced)
+  - View hall tables and manage multi-slot table reservations with cancellation history (GiST non-overlapping 2-hour slots)
+  - Take customer orders on any active table with active `MenuPlan` validation, user-scoped async session cart, and server-side price/total calculation
+  - Track kitchen preparation progress, cancel unstarted (`Awaiting`) orders, and close completed orders (ownership-enforced)
 - **Cook (`cooker` — `Areas/Cooker`)**
-  - Advance ordered dish preparation statuses (`Awaiting` → `Accepted` → `Ready`) with state-machine validation and cook assignment
-  - Submit ingredient procurement orders via session-backed cart
+  - View dish tech cards (recipes) and advance ordered dish preparation statuses (`Awaiting` → `Accepted` → `Ready`) with state-machine validation, cook assignment enforcement, and atomic ingredient stock deduction on `Accepted`
+  - Submit ingredient procurement orders via user-scoped async session cart
 
 ## Tech Stack
 

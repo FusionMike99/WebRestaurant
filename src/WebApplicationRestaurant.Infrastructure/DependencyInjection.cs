@@ -1,13 +1,16 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using StackExchange.Redis;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.Infrastructure.Identity;
+using WebApplicationRestaurant.Infrastructure.Observability;
 using WebApplicationRestaurant.Infrastructure.Seeding;
 
 namespace WebApplicationRestaurant.Infrastructure;
@@ -24,11 +27,21 @@ public static class DependencyInjection
         services.AddDbContext<ApplicationContext>(options =>
         {
             options.UseNpgsql(connectionString, npgsql =>
-                    npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name))
+                {
+                    npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name);
+                    npgsql.EnableRetryOnFailure(
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(5),
+                        errorCodesToAdd: null);
+                })
                 .UseSnakeCaseNamingConvention();
         });
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationContext>());
+
+        services.AddDataProtection()
+            .SetApplicationName("WebApplicationRestaurant")
+            .PersistKeysToDbContext<ApplicationContext>();
 
         services.AddIdentity<User, IdentityRole>(options =>
         {
@@ -48,11 +61,17 @@ public static class DependencyInjection
         .AddDefaultTokenProviders();
 
         var redisConnectionString = configuration.GetConnectionString("Redis");
-        if (!string.IsNullOrWhiteSpace(redisConnectionString))
+        var useRedis = !string.IsNullOrWhiteSpace(redisConnectionString);
+        if (useRedis)
         {
+            var redisOptions = ConfigurationOptions.Parse(redisConnectionString!);
+            redisOptions.AbortOnConnectFail = false;
+            redisOptions.ConnectTimeout = 2000;
+            redisOptions.SyncTimeout = 2000;
+
             services.AddStackExchangeRedisCache(options =>
             {
-                options.Configuration = redisConnectionString;
+                options.ConfigurationOptions = redisOptions;
                 options.InstanceName = "WebRestaurant:";
             });
         }
@@ -64,9 +83,14 @@ public static class DependencyInjection
         services.AddScoped<IUserManagementService, UserManagementService>();
         services.AddScoped<DatabaseInitializer>();
 
-        services.AddHealthChecks()
+        var healthChecks = services.AddHealthChecks()
             .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
             .AddDbContextCheck<ApplicationContext>("database", tags: ["ready"]);
+
+        if (useRedis)
+        {
+            healthChecks.AddCheck<DistributedCacheHealthCheck>("redis", tags: ["ready"]);
+        }
 
         return services;
     }

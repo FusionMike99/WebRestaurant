@@ -33,7 +33,8 @@ public sealed class MenuPlanService(
         var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
         var query = context.MenuPlans
             .AsNoTracking()
-            .OrderByDescending(mp => mp.PlanStartDate);
+            .OrderByDescending(mp => mp.PlanStartDate)
+            .ThenByDescending(mp => mp.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -84,7 +85,15 @@ public sealed class MenuPlanService(
 
     public async Task<Result<int>> CreateAsync(MenuPlanEditDto dto, CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateDatesAsync(dto.PlanStartDate, dto.PlanEndDate, excludeId: null, cancellationToken);
+        if (!dto.PlanStartDate.HasValue || !dto.PlanEndDate.HasValue)
+        {
+            return Result<int>.ValidationError("Дати початку та закінчення плану є обов'язковими.");
+        }
+
+        var startDate = dto.PlanStartDate.Value;
+        var endDate = dto.PlanEndDate.Value;
+
+        var validation = await ValidateDatesAsync(startDate, endDate, excludeId: null, cancellationToken);
         if (!validation.IsSuccess)
         {
             return Result<int>.ValidationError(validation.Errors);
@@ -92,12 +101,19 @@ public sealed class MenuPlanService(
 
         var plan = new MenuPlan
         {
-            PlanStartDate = dto.PlanStartDate,
-            PlanEndDate = dto.PlanEndDate
+            PlanStartDate = startDate,
+            PlanEndDate = endDate
         };
 
         context.MenuPlans.Add(plan);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError("План меню перетинається з існуючими планами.");
+        }
 
         logger.CatalogOperationCompleted(nameof(MenuPlan), plan.Id, "created");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -109,21 +125,36 @@ public sealed class MenuPlanService(
 
     public async Task<Result> UpdateAsync(MenuPlanEditDto dto, CancellationToken cancellationToken = default)
     {
+        if (!dto.PlanStartDate.HasValue || !dto.PlanEndDate.HasValue)
+        {
+            return Result.ValidationError("Дати початку та закінчення плану є обов'язковими.");
+        }
+
         var plan = await context.MenuPlans.FirstOrDefaultAsync(mp => mp.Id == dto.Id, cancellationToken);
         if (plan is null)
         {
             return Result.NotFound();
         }
 
-        var validation = await ValidateDatesAsync(dto.PlanStartDate, dto.PlanEndDate, excludeId: dto.Id, cancellationToken);
+        var startDate = dto.PlanStartDate.Value;
+        var endDate = dto.PlanEndDate.Value;
+
+        var validation = await ValidateDatesAsync(startDate, endDate, excludeId: dto.Id, cancellationToken);
         if (!validation.IsSuccess)
         {
             return validation;
         }
 
-        plan.PlanStartDate = dto.PlanStartDate;
-        plan.PlanEndDate = dto.PlanEndDate;
-        await context.SaveChangesAsync(cancellationToken);
+        plan.PlanStartDate = startDate;
+        plan.PlanEndDate = endDate;
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError("План меню перетинається з існуючими планами.");
+        }
 
         logger.CatalogOperationCompleted(nameof(MenuPlan), plan.Id, "updated");
         RestaurantTelemetry.CatalogEvents.Add(1,

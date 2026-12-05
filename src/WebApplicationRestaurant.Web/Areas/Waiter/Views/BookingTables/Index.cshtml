@@ -1,3 +1,4 @@
+@inject IRestaurantClock RestaurantClock
 @model PagedResult<PlaceListItemDto>
 @{
     ViewData["Title"] = "Столики та бронювання";
@@ -5,7 +6,6 @@
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h1 class="h3 mb-0">Столики та бронювання</h1>
-    <a asp-action="Create" class="btn btn-primary">Додати столик</a>
 </div>
 
 @if (Model.Items.Count == 0)
@@ -44,7 +44,7 @@ else
                         <td>
                             @if (item.NextReserveTime is not null)
                             {
-                                <span>@item.NextReserveTime.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</span>
+                                <span>@RestaurantClock.ToRestaurantTime(item.NextReserveTime.Value).ToString("dd.MM.yyyy HH:mm")</span>
                                 @if (!string.IsNullOrWhiteSpace(item.NextReserverName))
                                 {
                                     <span class="text-muted">(@item.NextReserverName)</span>
@@ -58,8 +58,6 @@ else
                         <td class="text-end text-nowrap">
                             <a asp-action="BookTable" asp-route-id="@item.Id" class="btn btn-primary btn-sm">Забронювати</a>
                             <a asp-action="Details" asp-route-id="@item.Id" class="btn btn-outline-info btn-sm">Деталі</a>
-                            <a asp-action="Edit" asp-route-id="@item.Id" class="btn btn-outline-secondary btn-sm">Редагувати</a>
-                            <a asp-action="Delete" asp-route-id="@item.Id" class="btn btn-outline-danger btn-sm">Видалити</a>
                         </td>
                     </tr>
                 }

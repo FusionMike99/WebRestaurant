@@ -21,7 +21,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         User WaiterA,
         User WaiterB,
         User Cooker,
-        FakeTimeProvider Clock,
+        FakeRestaurantClock Clock,
         InMemoryCartStore CartStore,
         CartService CartService,
         OrderService OrderService,
@@ -29,7 +29,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
 
     private async Task<OrderFixture> CreateFixtureAsync()
     {
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+        var clock = new FakeRestaurantClock(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
         var cartStore = new InMemoryCartStore();
         var cartService = new CartService(cartStore);
         var orderService = new OrderService(db.Context, cartService, clock, NullLogger<OrderService>.Instance);
@@ -45,7 +45,13 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         await db.Context.SaveChangesAsync();
 
         var dish = new Dish { Name = "Стейк", Weight = 300m, Cost = 345.50m, CategoryId = category.Id, DishUnitId = unit.Id };
-        db.Context.Dishes.Add(dish);
+        var menuPlan = new MenuPlan
+        {
+            PlanStartDate = clock.Today.AddDays(-1),
+            PlanEndDate = clock.Today.AddDays(1),
+            Dishes = [dish]
+        };
+        db.Context.AddRange(dish, menuPlan);
         await db.Context.SaveChangesAsync();
 
         return new OrderFixture(category, unit, place, dish, waiterA, waiterB, cooker, clock, cartStore, cartService, orderService, kitchenService);
@@ -54,7 +60,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     private static async Task<int> CreateTwoSteaksOrderAsync(OrderFixture fixture)
     {
         var added = await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
-        var updated = fixture.OrderService.UpdateCartItemQuantity(fixture.Dish.Id, 2);
+        var updated = await fixture.OrderService.UpdateCartItemQuantityAsync(fixture.Dish.Id, 2);
         await Assert.That(added.IsSuccess).IsTrue();
         await Assert.That(updated.IsSuccess).IsTrue();
 
@@ -97,7 +103,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         db.Context.AddRange(archivedDish, subUnitDish);
         await db.Context.SaveChangesAsync();
 
-        fixture.CartStore.SaveEntries(CartService.CustomerOrderCartKey,
+        await fixture.CartStore.SaveEntriesAsync(CartService.CustomerOrderCartKey,
         [
             new CartEntryDto(fixture.Dish.Id, 2.9m),
             new CartEntryDto(archivedDish.Id, 2m),
@@ -141,7 +147,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         {
             await Assert.That(missing.Status).IsEqualTo(ResultStatus.NotFound);
             await Assert.That(archived.Status).IsEqualTo(ResultStatus.NotFound);
-            await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).IsEmpty();
+            await Assert.That(await fixture.CartService.GetItemsAsync(CartService.CustomerOrderCartKey)).IsEmpty();
         }
     }
 
@@ -153,7 +159,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         var fixture = await CreateFixtureAsync();
         await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
 
-        var result = fixture.OrderService.UpdateCartItemQuantity(fixture.Dish.Id, invalidQty);
+        var result = await fixture.OrderService.UpdateCartItemQuantityAsync(fixture.Dish.Id, invalidQty);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
     }
@@ -163,7 +169,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     {
         var fixture = await CreateFixtureAsync();
 
-        var result = fixture.OrderService.UpdateCartItemQuantity(fixture.Dish.Id, 2);
+        var result = await fixture.OrderService.UpdateCartItemQuantityAsync(fixture.Dish.Id, 2);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
     }
@@ -174,17 +180,19 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         var fixture = await CreateFixtureAsync();
         var secondDish = new Dish { Name = "Салат", Weight = 200m, Cost = 120m, CategoryId = fixture.Category.Id, DishUnitId = fixture.Unit.Id };
         db.Context.Dishes.Add(secondDish);
+        var plan = db.Context.MenuPlans.First();
+        plan.Dishes.Add(secondDish);
         await db.Context.SaveChangesAsync();
 
         await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
         await fixture.OrderService.AddDishToCartAsync(secondDish.Id);
 
-        fixture.OrderService.RemoveFromCart(fixture.Dish.Id);
-        var afterRemove = await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).HasSingleItem();
+        await fixture.OrderService.RemoveFromCartAsync(fixture.Dish.Id);
+        var afterRemove = await Assert.That(await fixture.CartService.GetItemsAsync(CartService.CustomerOrderCartKey)).HasSingleItem();
         await Assert.That(afterRemove.ItemId).IsEqualTo(secondDish.Id);
 
-        fixture.OrderService.ClearCart();
-        await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).IsEmpty();
+        await fixture.OrderService.ClearCartAsync();
+        await Assert.That(await fixture.CartService.GetItemsAsync(CartService.CustomerOrderCartKey)).IsEmpty();
     }
 
     [Test]
@@ -233,11 +241,30 @@ public sealed class OrderServiceTests(SqliteTestDb db)
     public async Task CreateOrderAsync_RejectsCartEntryWithTruncatedZeroQuantity()
     {
         var fixture = await CreateFixtureAsync();
-        fixture.CartStore.SaveEntries(CartService.CustomerOrderCartKey, [new CartEntryDto(fixture.Dish.Id, 0.5m)]);
+        await fixture.CartStore.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(fixture.Dish.Id, 0.5m)]);
 
         var result = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task AddDishToCartAsync_AndCreateOrderAsync_RejectDishOutsideActiveMenuPlan()
+    {
+        var fixture = await CreateFixtureAsync();
+        var offMenuDish = new Dish { Name = "Поза меню", Weight = 150m, Cost = 90m, CategoryId = fixture.Category.Id, DishUnitId = fixture.Unit.Id };
+        db.Context.Dishes.Add(offMenuDish);
+        await db.Context.SaveChangesAsync();
+
+        var addResult = await fixture.OrderService.AddDishToCartAsync(offMenuDish.Id);
+        await fixture.CartStore.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(offMenuDish.Id, 1m)]);
+        var createResult = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(addResult.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(createResult.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
     }
 
     [Test]
@@ -267,7 +294,7 @@ public sealed class OrderServiceTests(SqliteTestDb db)
 
         using (Assert.Multiple())
         {
-            await Assert.That(fixture.CartService.GetItems(CartService.CustomerOrderCartKey)).IsEmpty();
+            await Assert.That(await fixture.CartService.GetItemsAsync(CartService.CustomerOrderCartKey)).IsEmpty();
             await Assert.That(details.Value.Amount).IsEqualTo(691.00m);
             await Assert.That(line.UnitPrice).IsEqualTo(345.50m);
             await Assert.That(line.LineTotal).IsEqualTo(691.00m);
@@ -408,8 +435,31 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         using (Assert.Multiple())
         {
             await Assert.That(closedDetails.Value!.Status).IsEqualTo(CustomerOrderStatus.Closed);
-            await Assert.That(closedDetails.Value.FinishTime).IsEqualTo(fixture.Clock.GetUtcNow());
+            await Assert.That(closedDetails.Value.FinishTime).IsEqualTo(fixture.Clock.UtcNow);
             await Assert.That(closedDetails.Value.Items[0].CookerFullName).IsEqualTo("В Кухар");
+        }
+    }
+
+    [Test]
+    public async Task CancelOrderForWaiterAsync_CancelsWhenAwaitingAndRejectsAfterAcceptedOrByOtherWaiter()
+    {
+        var fixture = await CreateFixtureAsync();
+        var orderToCancel = await CreateTwoSteaksOrderAsync(fixture);
+        var orderInProgress = await CreateTwoSteaksOrderAsync(fixture);
+
+        await fixture.KitchenService.TransitionDishStatusAsync(orderInProgress, fixture.Dish.Id, DishPreparationStatus.Accepted, fixture.Cooker.Id);
+
+        var forbiddenCancel = await fixture.OrderService.CancelOrderForWaiterAsync(orderToCancel, fixture.WaiterB.Id);
+        var cancelInProgress = await fixture.OrderService.CancelOrderForWaiterAsync(orderInProgress, fixture.WaiterA.Id);
+        var cancelOk = await fixture.OrderService.CancelOrderForWaiterAsync(orderToCancel, fixture.WaiterA.Id);
+        var cancelledDetails = await fixture.OrderService.GetOrderDetailsForWaiterAsync(orderToCancel, fixture.WaiterA.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(forbiddenCancel.Status).IsEqualTo(ResultStatus.Forbidden);
+            await Assert.That(cancelInProgress.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(cancelOk.IsSuccess).IsTrue();
+            await Assert.That(cancelledDetails.Value!.Status).IsEqualTo(CustomerOrderStatus.Cancelled);
         }
     }
 }

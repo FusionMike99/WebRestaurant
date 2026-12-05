@@ -1,3 +1,4 @@
+@inject IRestaurantClock RestaurantClock
 @model OrderDetailsDto
 @{
     ViewData["Title"] = $"Замовлення #{Model.Id}";
@@ -21,13 +22,13 @@
     <dd class="col-sm-9">@Model.WaiterFullName</dd>
 
     <dt class="col-sm-3">Час створення</dt>
-    <dd class="col-sm-9">@Model.CreateTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</dd>
+    <dd class="col-sm-9">@RestaurantClock.ToRestaurantTime(Model.CreateTime).ToString("dd.MM.yyyy HH:mm")</dd>
 
     <dt class="col-sm-3">Час закриття</dt>
     <dd class="col-sm-9">
         @if (Model.FinishTime is not null)
         {
-            @Model.FinishTime.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+            @RestaurantClock.ToRestaurantTime(Model.FinishTime.Value).ToString("dd.MM.yyyy HH:mm")
         }
         else
         {
@@ -84,6 +85,12 @@
         <form asp-action="CloseOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
             <button type="submit" class="btn btn-success">Закрити замовлення</button>
         </form>
+        @if (Model.CanCancel)
+        {
+            <form asp-action="CancelOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
+                <button type="submit" class="btn btn-outline-danger">Скасувати замовлення</button>
+            </form>
+        }
     }
     <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
 </div>

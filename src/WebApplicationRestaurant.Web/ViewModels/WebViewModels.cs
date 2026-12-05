@@ -50,7 +50,7 @@ public sealed class IngredientOrderCheckoutViewModel
     [Required(ErrorMessage = "Дата замовлення є обов'язковою.")]
     [DataType(DataType.Date)]
     [Display(Name = "Дата замовлення")]
-    public DateOnly OrderDate { get; set; }
+    public DateOnly? OrderDate { get; set; }
 
     public IReadOnlyList<IngredientCartItemViewDto> CartItems { get; set; } = [];
 }
@@ -61,4 +61,5 @@ public sealed class PaginationViewModel
     public int TotalPages { get; init; }
     public int TotalCount { get; init; }
     public string Action { get; init; } = "Index";
+    public int? RouteId { get; init; }
 }

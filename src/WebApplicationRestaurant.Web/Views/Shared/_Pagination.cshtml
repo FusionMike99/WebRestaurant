@@ -2,19 +2,46 @@
 
 @if (Model.TotalPages > 1)
 {
+    var startPage = Math.Max(1, Model.Page - 2);
+    var endPage = Math.Min(Model.TotalPages, Model.Page + 2);
+
     <nav aria-label="Навігація сторінками" class="mt-3">
         <ul class="pagination pagination-sm">
             <li class="page-item @(Model.Page <= 1 ? "disabled" : "")">
-                <a class="page-link" asp-action="@Model.Action" asp-route-page="@(Model.Page - 1)">Попередня</a>
+                <a class="page-link" asp-action="@Model.Action" asp-route-id="@Model.RouteId" asp-route-page="@(Model.Page - 1)">Попередня</a>
             </li>
-            @for (var i = 1; i <= Model.TotalPages; i++)
+
+            @if (startPage > 1)
+            {
+                <li class="page-item">
+                    <a class="page-link" asp-action="@Model.Action" asp-route-id="@Model.RouteId" asp-route-page="1">1</a>
+                </li>
+                @if (startPage > 2)
+                {
+                    <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+                }
+            }
+
+            @for (var i = startPage; i <= endPage; i++)
             {
                 <li class="page-item @(i == Model.Page ? "active" : "")">
-                    <a class="page-link" asp-action="@Model.Action" asp-route-page="@i">@i</a>
+                    <a class="page-link" asp-action="@Model.Action" asp-route-id="@Model.RouteId" asp-route-page="@i">@i</a>
                 </li>
             }
+
+            @if (endPage < Model.TotalPages)
+            {
+                @if (endPage < Model.TotalPages - 1)
+                {
+                    <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+                }
+                <li class="page-item">
+                    <a class="page-link" asp-action="@Model.Action" asp-route-id="@Model.RouteId" asp-route-page="@Model.TotalPages">@Model.TotalPages</a>
+                </li>
+            }
+
             <li class="page-item @(Model.Page >= Model.TotalPages ? "disabled" : "")">
-                <a class="page-link" asp-action="@Model.Action" asp-route-page="@(Model.Page + 1)">Наступна</a>
+                <a class="page-link" asp-action="@Model.Action" asp-route-id="@Model.RouteId" asp-route-page="@(Model.Page + 1)">Наступна</a>
             </li>
         </ul>
         <p class="text-muted small mb-0">Усього записів: @Model.TotalCount</p>

@@ -16,7 +16,7 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130192434_InitialCreate";
+    public override string LastMigrationId => "20261205073738_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -44,6 +44,29 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_menu_plan_items_menu_plans_id");
 
                 b.ToTable("menu_plan_items");
+            });
+
+        modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<string>("FriendlyName")
+                    .HasColumnType("text")
+                    .HasColumnName("friendly_name");
+
+                b.Property<string>("Xml")
+                    .HasColumnType("text")
+                    .HasColumnName("xml");
+
+                b.HasKey("Id")
+                    .HasName("pk_data_protection_keys");
+
+                b.ToTable("data_protection_keys");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -255,7 +278,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasDatabaseName("ix_categories_name");
+                    .HasDatabaseName("ix_categories_name")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("categories");
             });
@@ -310,7 +334,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasDatabaseName("ix_dishes_name");
+                    .HasDatabaseName("ix_dishes_name")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("dishes", t =>
                     {
@@ -346,7 +371,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasDatabaseName("ix_dish_units_name");
+                    .HasDatabaseName("ix_dish_units_name")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("dish_units");
             });
@@ -399,7 +425,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasDatabaseName("ix_ingredients_name");
+                    .HasDatabaseName("ix_ingredients_name")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("ingredients", t =>
                     {
@@ -433,7 +460,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasDatabaseName("ix_ingredient_units_name");
+                    .HasDatabaseName("ix_ingredient_units_name")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("ingredient_units");
             });
@@ -518,8 +546,9 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PlaceId")
                     .HasDatabaseName("ix_orders_place_id");
 
-                b.HasIndex("Status")
-                    .HasDatabaseName("ix_orders_status");
+                b.HasIndex("CreateTime", "Id")
+                    .HasDatabaseName("ix_orders_open_create_time_id")
+                    .HasFilter("status = 1");
 
                 b.HasIndex("UserId", "CreateTime")
                     .HasDatabaseName("ix_orders_user_id_create_time");
@@ -654,8 +683,9 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.HasIndex("DishId")
                     .HasDatabaseName("ix_order_items_dish_id");
 
-                b.HasIndex("Status")
-                    .HasDatabaseName("ix_order_items_status");
+                b.HasIndex("OrderId", "DishId")
+                    .HasDatabaseName("ix_order_items_pending_order_id_dish_id")
+                    .HasFilter("status <> 3");
 
                 b.ToTable("order_items", t =>
                     {
@@ -695,7 +725,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Number")
                     .IsUnique()
-                    .HasDatabaseName("ix_places_number");
+                    .HasDatabaseName("ix_places_number")
+                    .HasFilter("is_archived = false");
 
                 b.ToTable("places", t =>
                     {
@@ -755,6 +786,10 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasColumnType("integer")
                     .HasColumnName("place_id");
 
+                b.Property<DateTimeOffset>("ReserveEndTime")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("reserve_end_time");
+
                 b.Property<DateTimeOffset>("ReserveTime")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("reserve_time");
@@ -774,10 +809,16 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("pk_reservations");
 
+                b.HasIndex("PlaceId", "IsActive", "ReserveEndTime")
+                    .HasDatabaseName("ix_reservations_place_id_is_active_reserve_end_time");
+
                 b.HasIndex("PlaceId", "IsActive", "ReserveTime")
                     .HasDatabaseName("ix_reservations_place_id_is_active_reserve_time");
 
-                b.ToTable("reservations");
+                b.ToTable("reservations", t =>
+                    {
+                        t.HasCheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time");
+                    });
             });
 
         modelBuilder.Entity("WebApplicationRestaurant.Domain.Entities.Schedule", b =>

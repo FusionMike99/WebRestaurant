@@ -79,32 +79,82 @@ public sealed class KitchenService(
             return Result.Forbidden("Не вдалося визначити кухаря.");
         }
 
-        var item = await context.OrderItems
-            .FirstOrDefaultAsync(oi => oi.OrderId == orderId && oi.DishId == dishId, cancellationToken);
-        if (item is null)
+        return await context.ExecuteInTransactionAsync(async ct =>
         {
-            logger.DishStatusItemNotFound(orderId, dishId);
-            return Result.NotFound();
-        }
+            var item = await context.OrderItems
+                .Include(oi => oi.Order)
+                .FirstOrDefaultAsync(oi => oi.OrderId == orderId && oi.DishId == dishId, ct);
+            if (item is null)
+            {
+                logger.DishStatusItemNotFound(orderId, dishId);
+                return Result.NotFound();
+            }
 
-        var previousStatus = item.Status;
-        if (!item.TryTransitionStatus(targetStatus, cookerUserId))
-        {
-            logger.DishStatusTransitionRejected(orderId, dishId, previousStatus.ToString(), targetStatus.ToString());
-            return Result.ValidationError($"Неприпустимий перехід статусу з «{previousStatus}» у «{targetStatus}».");
-        }
+            if (item.Order.Status != CustomerOrderStatus.Open)
+            {
+                return Result.ValidationError("Неможливо змінити статус страви у закритому або скасованому замовленні.");
+            }
 
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Result.Conflict("Статус страви вже був змінений іншим кухарем.");
-        }
+            var previousStatus = item.Status;
+            if (!DishPreparationStatusTransitions.CanTransition(previousStatus, targetStatus))
+            {
+                logger.DishStatusTransitionRejected(orderId, dishId, previousStatus.ToString(), targetStatus.ToString());
+                return Result.ValidationError($"Неприпустимий перехід статусу з «{previousStatus}» у «{targetStatus}».");
+            }
 
-        logger.DishStatusChanged(item.OrderId, item.DishId, targetStatus.ToString(), cookerUserId);
-        RestaurantTelemetry.DishStatusChanges.Add(1, new KeyValuePair<string, object?>("dish.status", targetStatus.ToString()));
-        return Result.Ok();
+            if (previousStatus == DishPreparationStatus.Accepted
+                && !string.IsNullOrWhiteSpace(item.CookerUserId)
+                && !string.Equals(item.CookerUserId, cookerUserId, StringComparison.Ordinal))
+            {
+                return Result.Forbidden("Страву вже готує інший кухар.");
+            }
+
+            if (targetStatus == DishPreparationStatus.Accepted)
+            {
+                var recipeItems = await context.RecipeItems
+                    .Include(r => r.Ingredient)
+                    .Where(r => r.DishId == item.DishId)
+                    .ToListAsync(ct);
+
+                var deficits = new List<string>();
+                foreach (var recipeItem in recipeItems)
+                {
+                    var required = recipeItem.Quantity * item.Count;
+                    if (recipeItem.Ingredient.IsArchived || recipeItem.Ingredient.Count < required)
+                    {
+                        deficits.Add($"{recipeItem.Ingredient.Name} (потрібно {required:0.###}, наявно {recipeItem.Ingredient.Count:0.###})");
+                    }
+                }
+
+                if (deficits.Count > 0)
+                {
+                    return Result.ValidationError($"Недостатньо інгредієнтів на складі: {string.Join(", ", deficits)}.");
+                }
+
+                foreach (var recipeItem in recipeItems)
+                {
+                    recipeItem.Ingredient.Consume(recipeItem.Quantity * item.Count);
+                }
+            }
+
+            if (!item.TryTransitionStatus(targetStatus, cookerUserId))
+            {
+                logger.DishStatusTransitionRejected(orderId, dishId, previousStatus.ToString(), targetStatus.ToString());
+                return Result.ValidationError($"Неприпустимий перехід статусу з «{previousStatus}» у «{targetStatus}».");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Result.Conflict("Статус страви або залишки на складі вже були змінені іншим користувачем.");
+            }
+
+            logger.DishStatusChanged(item.OrderId, item.DishId, targetStatus.ToString(), cookerUserId);
+            RestaurantTelemetry.DishStatusChanges.Add(1, new KeyValuePair<string, object?>("dish.status", targetStatus.ToString()));
+            return Result.Ok();
+        }, cancellationToken);
     }
 }

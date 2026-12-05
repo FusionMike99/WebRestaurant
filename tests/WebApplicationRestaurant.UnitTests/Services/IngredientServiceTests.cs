@@ -442,4 +442,52 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
             await Assert.That(persisted).IsNull();
         }
     }
+
+    [Test]
+    public async Task UpdateAsync_ReturnsConflictWhenClientVersionIsStale()
+    {
+        var unit = await SeedUnitAsync();
+        var ingredient = new Ingredient { Name = "Вершки", Count = 2m, DeliveryDate = new DateOnly(2026, 11, 20), IngredientUnitId = unit.Id, Version = 1u };
+        db.Context.Ingredients.Add(ingredient);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var result = await service.UpdateAsync(new IngredientEditDto
+        {
+            Id = ingredient.Id,
+            Version = 999u, // stale version != 1u in DB
+            Name = "Вершки 33%",
+            Count = 5m,
+            DeliveryDate = new DateOnly(2026, 11, 28),
+            IngredientUnitId = unit.Id
+        });
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.Conflict);
+    }
+
+    [Test]
+    public async Task CreateAsync_AllowsReusingNameOfArchivedIngredient()
+    {
+        var unit = await SeedUnitAsync();
+        db.Context.Ingredients.Add(new Ingredient
+        {
+            Name = "Перець чорний",
+            Count = 1m,
+            DeliveryDate = new DateOnly(2026, 11, 1),
+            IngredientUnitId = unit.Id,
+            IsArchived = true
+        });
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var created = await service.CreateAsync(new IngredientEditDto
+        {
+            Name = "Перець чорний",
+            Count = 3m,
+            DeliveryDate = new DateOnly(2026, 11, 30),
+            IngredientUnitId = unit.Id
+        });
+
+        await Assert.That(created.IsSuccess).IsTrue();
+    }
 }

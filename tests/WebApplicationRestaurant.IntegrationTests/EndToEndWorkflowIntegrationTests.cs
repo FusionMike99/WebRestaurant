@@ -25,7 +25,7 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-            var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+            var clock = scope.ServiceProvider.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
 
             var waiter = await userManager.FindByNameAsync("waiter1");
             var cooker = await userManager.FindByNameAsync("cooker1");
@@ -36,16 +36,25 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
 
             var category = await db.Categories.FirstAsync();
             var unit = await db.DishUnits.FirstAsync();
+            var ingUnit = await db.IngredientUnits.FirstAsync();
             var place = new Place { Number = 5 };
+            var beet = new Ingredient
+            {
+                Name = "Буряк",
+                Count = 10.0m,
+                DeliveryDate = clock.Today,
+                IngredientUnitId = ingUnit.Id
+            };
             var dish = new Dish
             {
                 Name = "Борщ український",
                 Weight = 350m,
                 Cost = 120.50m,
                 CategoryId = category.Id,
-                DishUnitId = unit.Id
+                DishUnitId = unit.Id,
+                RecipeItems = [new RecipeItem { Ingredient = beet, Quantity = 0.25m }]
             };
-            var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+            var today = clock.Today;
             var menuPlan = new MenuPlan
             {
                 PlanStartDate = today.AddDays(-1),
@@ -53,7 +62,7 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
                 Dishes = [dish]
             };
 
-            db.AddRange(place, dish, menuPlan);
+            db.AddRange(place, beet, dish, menuPlan);
             await db.SaveChangesAsync();
             placeId = place.Id;
             dishId = dish.Id;
@@ -168,6 +177,16 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
         }
 
         var acceptToken = await GetAntiForgeryTokenAsync(cookerClient, "/Cooker/ChangingDishStatuses");
+
+        // Cooker can inspect the dish recipe before cooking
+        var recipeResponse = await cookerClient.GetAsync($"/Cooker/ChangingDishStatuses/Recipe/{dishId}");
+        var recipeHtml = await recipeResponse.Content.ReadAsStringAsync();
+        using (Assert.Multiple())
+        {
+            await Assert.That(recipeResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(recipeHtml).Contains("Буряк");
+        }
+
         var acceptResponse = await PostWithTokenAsync(cookerClient, "/Cooker/ChangingDishStatuses/ChangeStatus", acceptToken, new()
         {
             ["orderId"] = orderId.ToString(),
@@ -175,6 +194,14 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
             ["targetStatus"] = nameof(DishPreparationStatus.Accepted)
         });
         await Assert.That(acceptResponse.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        // Verify ingredient stock was atomically deducted on Accepted: 10.0 - (0.25 * 2) = 9.5
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var beetStock = await db.Ingredients.AsNoTracking().SingleAsync(i => i.Name == "Буряк");
+            await Assert.That(beetStock.Count).IsEqualTo(9.5m);
+        }
 
         var readyToken = await GetAntiForgeryTokenAsync(cookerClient, "/Cooker/ChangingDishStatuses");
         var readyResponse = await PostWithTokenAsync(cookerClient, "/Cooker/ChangingDishStatuses/ChangeStatus", readyToken, new()
@@ -335,14 +362,14 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
             await Assert.That(detailsHtml).Contains("Відкрито");
         }
 
-        var timeProvider = factory.Services.GetRequiredService<TimeProvider>();
-        var beforeUtc = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        var clock = factory.Services.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
+        var beforeDate = clock.Today;
         var closeResponse = await PostFormAsync(
             adminClient,
             $"/Administration/ChangingOrderIngredientsStatuses/CloseOrder/{orderId}",
             detailsHtml,
             []);
-        var afterUtc = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        var afterDate = clock.Today;
         await Assert.That(closeResponse.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
 
         using (var scope = factory.Services.CreateScope())
@@ -355,7 +382,7 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
             {
                 await Assert.That(closedOrder.Status).IsEqualTo(IngredientOrderStatus.Closed);
                 await Assert.That(replenished.Count).IsEqualTo(7.5m);
-                await Assert.That(replenished.DeliveryDate >= beforeUtc && replenished.DeliveryDate <= afterUtc).IsTrue();
+                await Assert.That(replenished.DeliveryDate >= beforeDate && replenished.DeliveryDate <= afterDate).IsTrue();
             }
         }
 

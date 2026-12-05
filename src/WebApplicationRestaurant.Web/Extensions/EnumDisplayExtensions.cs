@@ -35,6 +35,7 @@ public static class EnumDisplayExtensions
         {
             CustomerOrderStatus.Open => "Відкрито",
             CustomerOrderStatus.Closed => "Закрито",
+            CustomerOrderStatus.Cancelled => "Скасовано",
             _ => status.ToString()
         };
 
@@ -43,6 +44,7 @@ public static class EnumDisplayExtensions
         {
             CustomerOrderStatus.Open => "bg-primary",
             CustomerOrderStatus.Closed => "bg-success",
+            CustomerOrderStatus.Cancelled => "bg-danger",
             _ => "bg-secondary"
         };
 

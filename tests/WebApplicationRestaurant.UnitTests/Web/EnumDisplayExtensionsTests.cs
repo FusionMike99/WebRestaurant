@@ -27,6 +27,7 @@ public sealed class EnumDisplayExtensionsTests
     [Test]
     [Arguments(CustomerOrderStatus.Open, "Відкрито", "bg-primary")]
     [Arguments(CustomerOrderStatus.Closed, "Закрито", "bg-success")]
+    [Arguments(CustomerOrderStatus.Cancelled, "Скасовано", "bg-danger")]
     [Arguments((CustomerOrderStatus)99, "99", "bg-secondary")]
     public async Task CustomerOrderStatus_DisplayAndBadge_ReturnExpectedStrings(
         CustomerOrderStatus status,

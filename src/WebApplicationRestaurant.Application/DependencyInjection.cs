@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.Services.Catalog;
 using WebApplicationRestaurant.Application.Services.Kitchen;
 using WebApplicationRestaurant.Application.Services.MenuPlanning;
@@ -12,9 +13,11 @@ namespace WebApplicationRestaurant.Application;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddApplication(this IServiceCollection services)
+    public static IServiceCollection AddApplication(this IServiceCollection services, string? restaurantTimeZoneId = null)
     {
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IRestaurantClock>(sp =>
+            new RestaurantClock(sp.GetRequiredService<TimeProvider>(), restaurantTimeZoneId));
 
         services.AddScoped<ILookupService<Category>, LookupService<Category>>();
         services.AddScoped<ILookupService<DishUnit>, LookupService<DishUnit>>();

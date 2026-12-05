@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 using WebApplicationRestaurant.Application.Common;
@@ -184,6 +185,67 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
             await Assert.That(accepted.IsSuccess).IsTrue();
             await Assert.That(ready.IsSuccess).IsTrue();
             await Assert.That(pending.Items).IsEmpty();
+        }
+    }
+
+    [Test]
+    public async Task TransitionDishStatusAsync_ToAccepted_ConsumesRecipeIngredientsAndRejectsWhenInsufficient()
+    {
+        var (orderId, dishId, cookerId) = await SeedOpenOrderWithAwaitingDishAsync();
+        var ingUnit = new IngredientUnit { Name = "кілограм" };
+        db.Context.IngredientUnits.Add(ingUnit);
+        await db.Context.SaveChangesAsync();
+
+        var beef = new Ingredient { Name = "Яловичина", Count = 1.0m, DeliveryDate = new DateOnly(2026, 11, 29), IngredientUnitId = ingUnit.Id };
+        db.Context.Ingredients.Add(beef);
+        await db.Context.SaveChangesAsync();
+
+        // Order has Count = 2, so 0.6 * 2 = 1.2 > 1.0 (insufficient)
+        db.Context.RecipeItems.Add(new RecipeItem { DishId = dishId, IngredientId = beef.Id, Quantity = 0.6m });
+        await db.Context.SaveChangesAsync();
+
+        var service = new KitchenService(db.Context, NullLogger<KitchenService>.Instance);
+
+        var insufficient = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Accepted, cookerId);
+        var stockAfterReject = await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == beef.Id);
+
+        beef.Count = 2.0m;
+        await db.Context.SaveChangesAsync();
+
+        var accepted = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Accepted, cookerId);
+        var stockAfterAccept = await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == beef.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(insufficient.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(stockAfterReject.Count).IsEqualTo(1.0m);
+            await Assert.That(accepted.IsSuccess).IsTrue();
+            await Assert.That(stockAfterAccept.Count).IsEqualTo(0.8m);
+        }
+    }
+
+    [Test]
+    public async Task TransitionDishStatusAsync_RejectsOtherCookCompletingAcceptedDishAndClosedOrder()
+    {
+        var (orderId, dishId, cookerId) = await SeedOpenOrderWithAwaitingDishAsync();
+        var cooker2 = new User { Id = "cook-2", UserName = "cook2", Name = "Г", Surname = "Кухар" };
+        db.Context.Users.Add(cooker2);
+        await db.Context.SaveChangesAsync();
+
+        var service = new KitchenService(db.Context, NullLogger<KitchenService>.Instance);
+        await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Accepted, cookerId);
+
+        var otherCookResult = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Ready, cooker2.Id);
+
+        var order = await db.Context.Orders.SingleAsync(o => o.Id == orderId);
+        order.Status = CustomerOrderStatus.Closed;
+        await db.Context.SaveChangesAsync();
+        var closedOrderResult = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Ready, cookerId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(otherCookResult.Status).IsEqualTo(ResultStatus.Forbidden);
+            await Assert.That(closedOrderResult.Status).IsEqualTo(ResultStatus.ValidationError);
         }
     }
 }

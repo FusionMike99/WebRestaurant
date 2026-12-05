@@ -14,11 +14,11 @@ public interface IIngredientOrderService
 {
     Task<IReadOnlyList<IngredientCartItemViewDto>> GetCartViewAsync(CancellationToken cancellationToken = default);
     Task<Result> AddIngredientToCartAsync(int ingredientId, CancellationToken cancellationToken = default);
-    Result UpdateCartItemQuantity(int ingredientId, decimal newQuantity);
-    void RemoveFromCart(int ingredientId);
-    void ClearCart();
+    Task<Result> UpdateCartItemQuantityAsync(int ingredientId, decimal newQuantity, CancellationToken cancellationToken = default);
+    Task RemoveFromCartAsync(int ingredientId, CancellationToken cancellationToken = default);
+    Task ClearCartAsync(CancellationToken cancellationToken = default);
 
-    Task<Result<int>> CreateOrderAsync(DateOnly orderDate, string cookerUserId, CancellationToken cancellationToken = default);
+    Task<Result<int>> CreateOrderAsync(DateOnly? orderDate, string cookerUserId, CancellationToken cancellationToken = default);
     Task<PagedResult<IngredientOrderListItemDto>> GetOrdersPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<IngredientOrderDetailsDto?> GetOrderDetailsAsync(int orderId, CancellationToken cancellationToken = default);
     Task<Result> CloseOrderAndReplenishStockAsync(int orderId, CancellationToken cancellationToken = default);
@@ -27,12 +27,12 @@ public interface IIngredientOrderService
 public sealed class IngredientOrderService(
     IApplicationDbContext context,
     ICartService cartService,
-    TimeProvider timeProvider,
+    IRestaurantClock clock,
     ILogger<IngredientOrderService> logger) : IIngredientOrderService
 {
     public async Task<IReadOnlyList<IngredientCartItemViewDto>> GetCartViewAsync(CancellationToken cancellationToken = default)
     {
-        var entries = cartService.GetItems(CartService.IngredientOrderCartKey);
+        var entries = await cartService.GetItemsAsync(CartService.IngredientOrderCartKey, cancellationToken);
         if (entries.Count == 0)
         {
             return [];
@@ -65,31 +65,31 @@ public sealed class IngredientOrderService(
             return Result.NotFound("Інгредієнт не знайдено.");
         }
 
-        return cartService.AddOrIncrement(CartService.IngredientOrderCartKey, ingredientId, 1m);
+        return await cartService.AddOrIncrementAsync(CartService.IngredientOrderCartKey, ingredientId, 1m, cancellationToken);
     }
 
-    public Result UpdateCartItemQuantity(int ingredientId, decimal newQuantity)
+    public async Task<Result> UpdateCartItemQuantityAsync(int ingredientId, decimal newQuantity, CancellationToken cancellationToken = default)
     {
         if (newQuantity <= 0)
         {
             return Result.ValidationError("Кількість інгредієнта має бути більшою за 0.");
         }
 
-        return cartService.UpdateQuantity(CartService.IngredientOrderCartKey, ingredientId, newQuantity);
+        return await cartService.UpdateQuantityAsync(CartService.IngredientOrderCartKey, ingredientId, newQuantity, cancellationToken);
     }
 
-    public void RemoveFromCart(int ingredientId) =>
-        cartService.Remove(CartService.IngredientOrderCartKey, ingredientId);
+    public Task RemoveFromCartAsync(int ingredientId, CancellationToken cancellationToken = default) =>
+        cartService.RemoveAsync(CartService.IngredientOrderCartKey, ingredientId, cancellationToken);
 
-    public void ClearCart() =>
-        cartService.Clear(CartService.IngredientOrderCartKey);
+    public Task ClearCartAsync(CancellationToken cancellationToken = default) =>
+        cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
 
     public async Task<Result<int>> CreateOrderAsync(
-        DateOnly orderDate,
+        DateOnly? orderDate,
         string cookerUserId,
         CancellationToken cancellationToken = default)
     {
-        var entries = cartService.GetItems(CartService.IngredientOrderCartKey);
+        var entries = await cartService.GetItemsAsync(CartService.IngredientOrderCartKey, cancellationToken);
 
         using var activity = RestaurantTelemetry.ActivitySource.StartActivity("IngredientOrder.Create");
         activity?.SetTag("ingredient_order.items_count", entries.Count);
@@ -97,6 +97,11 @@ public sealed class IngredientOrderService(
         if (string.IsNullOrWhiteSpace(cookerUserId))
         {
             return Result<int>.Forbidden("Не вдалося визначити кухаря.");
+        }
+
+        if (!orderDate.HasValue)
+        {
+            return Result<int>.ValidationError("Дата замовлення є обов'язковою.");
         }
 
         if (entries.Count == 0)
@@ -126,8 +131,8 @@ public sealed class IngredientOrderService(
 
         var order = new OrderIngredients
         {
-            CreateDate = timeProvider.GetUtcNow(),
-            OrderDate = orderDate,
+            CreateDate = clock.UtcNow,
+            OrderDate = orderDate.Value,
             Status = IngredientOrderStatus.Open,
             UserId = cookerUserId,
             Items = entries.Select(e => new OrderIngredientsItem
@@ -140,7 +145,7 @@ public sealed class IngredientOrderService(
         context.OrderIngredients.Add(order);
         await context.SaveChangesAsync(cancellationToken);
 
-        cartService.Clear(CartService.IngredientOrderCartKey);
+        await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
 
         activity?.SetTag("ingredient_order.id", order.Id);
         logger.IngredientOrderCreated(order.Id, order.Items.Count, order.UserId);
@@ -157,7 +162,8 @@ public sealed class IngredientOrderService(
         var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
         var query = context.OrderIngredients
             .AsNoTracking()
-            .OrderByDescending(o => o.CreateDate);
+            .OrderByDescending(o => o.CreateDate)
+            .ThenByDescending(o => o.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -180,7 +186,6 @@ public sealed class IngredientOrderService(
         CancellationToken cancellationToken = default) =>
         await context.OrderIngredients
             .AsNoTracking()
-            .AsSplitQuery()
             .Where(o => o.Id == orderId)
             .Select(o => new IngredientOrderDetailsDto(
                 o.Id,
@@ -218,7 +223,7 @@ public sealed class IngredientOrderService(
                 return Result.ValidationError("Замовлення інгредієнтів вже закрито.");
             }
 
-            var deliveryDate = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            var deliveryDate = clock.Today;
             foreach (var item in order.Items)
             {
                 item.Ingredient.Replenish(item.Count, deliveryDate);

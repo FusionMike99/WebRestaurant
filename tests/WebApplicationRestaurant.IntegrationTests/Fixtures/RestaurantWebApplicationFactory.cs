@@ -8,20 +8,61 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using TUnit.Core.Interfaces;
 using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.Infrastructure.Seeding;
 
 namespace WebApplicationRestaurant.IntegrationTests.Fixtures;
 
-public sealed partial class RestaurantWebApplicationFactory : WebApplicationFactory<Program>
+public sealed partial class RestaurantWebApplicationFactory : WebApplicationFactory<Program>, IAsyncInitializer
 {
-    private readonly SqliteConnection _connection;
+    private readonly SqliteConnection? _sqliteConnection;
+    private readonly string? _postgresConnectionString;
+    private bool _initialized;
+
+    public bool IsPostgreSql => !string.IsNullOrWhiteSpace(_postgresConnectionString);
 
     public RestaurantWebApplicationFactory()
     {
-        _connection = new SqliteConnection("Data Source=:memory:");
-        _connection.Open();
-        _connection.CreateFunction("lower", (string? value) => value?.ToLowerInvariant());
+        var basePostgresConnection = Environment.GetEnvironmentVariable("TEST_POSTGRES_CONNECTION");
+        if (!string.IsNullOrWhiteSpace(basePostgresConnection))
+        {
+            var builder = new NpgsqlConnectionStringBuilder(basePostgresConnection)
+            {
+                Database = $"dbrestaurant_test_{Guid.NewGuid():N}"
+            };
+            _postgresConnectionString = builder.ConnectionString;
+        }
+        else
+        {
+            _sqliteConnection = new SqliteConnection("Data Source=:memory:");
+            _sqliteConnection.Open();
+            _sqliteConnection.CreateFunction("lower", (string? value) => value?.ToLowerInvariant());
+        }
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        await using var scope = Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+        if (IsPostgreSql)
+        {
+            await db.Database.MigrateAsync();
+        }
+        else
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+
+        var initializer = scope.ServiceProvider.GetRequiredService<DatabaseInitializer>();
+        await initializer.InitializeAsync(applyMigrations: false);
+        _initialized = true;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -36,7 +77,9 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
                 ["Seeding:RunOnStartup"] = "false",
                 ["Seeding:ApplyMigrationsOnStartup"] = "false",
                 ["Seeding:SeedDemoUsers"] = "true",
-                ["ConnectionStrings:Redis"] = ""
+                ["ConnectionStrings:Redis"] = "",
+                ["RateLimiting:LoginPermitLimit"] = "100",
+                ["RateLimiting:LoginWindowSeconds"] = "60"
             });
         });
 
@@ -46,17 +89,19 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
             services.RemoveAll<IDbContextOptionsConfiguration<ApplicationContext>>();
             services.RemoveAll<ApplicationContext>();
 
-            services.AddDbContext<ApplicationContext>(options =>
-                options.UseSqlite(_connection)
-                    .UseSnakeCaseNamingConvention());
-
-            using var sp = services.BuildServiceProvider();
-            using var scope = sp.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
-            db.Database.EnsureCreated();
-
-            var initializer = scope.ServiceProvider.GetRequiredService<DatabaseInitializer>();
-            initializer.InitializeAsync(applyMigrations: false).GetAwaiter().GetResult();
+            if (IsPostgreSql)
+            {
+                services.AddDbContext<ApplicationContext>(options =>
+                    options.UseNpgsql(_postgresConnectionString, npgsql =>
+                            npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name))
+                        .UseSnakeCaseNamingConvention());
+            }
+            else
+            {
+                services.AddDbContext<ApplicationContext>(options =>
+                    options.UseSqlite(_sqliteConnection!)
+                        .UseSnakeCaseNamingConvention());
+            }
         });
     }
 
@@ -109,8 +154,27 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
 
     public override async ValueTask DisposeAsync()
     {
+        if (IsPostgreSql && _initialized)
+        {
+            try
+            {
+                NpgsqlConnection.ClearAllPools();
+                await using var scope = Services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+                await db.Database.EnsureDeletedAsync();
+                NpgsqlConnection.ClearAllPools();
+            }
+            catch
+            {
+                // Ignore cleanup failure on teardown.
+            }
+        }
+
         await base.DisposeAsync();
-        await _connection.DisposeAsync();
+        if (_sqliteConnection is not null)
+        {
+            await _sqliteConnection.DisposeAsync();
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -118,7 +182,7 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
         base.Dispose(disposing);
         if (disposing)
         {
-            _connection.Dispose();
+            _sqliteConnection?.Dispose();
         }
     }
 

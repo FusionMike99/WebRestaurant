@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
+using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Services.Scheduling;
@@ -12,8 +13,10 @@ namespace WebApplicationRestaurant.UnitTests.Services;
 [ClassDataSource<SqliteTestDb>(Shared = SharedType.None)]
 public sealed class ScheduleServiceTests(SqliteTestDb db)
 {
+    private readonly FakeWaiterChecker _waiterChecker = new(["waiter-1", "waiter-2"]);
+
     private ScheduleService CreateService() =>
-        new(db.Context, NullLogger<ScheduleService>.Instance);
+        new(db.Context, _waiterChecker, NullLogger<ScheduleService>.Instance);
 
     private async Task<(User Waiter, Place Place1, Place Place2)> SeedWaiterAndPlacesAsync()
     {
@@ -363,5 +366,41 @@ public sealed class ScheduleServiceTests(SqliteTestDb db)
             await Assert.That(onlyPlace.Id).IsEqualTo(place10.Id);
             await Assert.That(onlyPlace.Number).IsEqualTo(10);
         }
+    }
+
+    [Test]
+    public async Task CreateAsync_RejectsNonWaiterOrMissingUserId()
+    {
+        var service = CreateService();
+
+        var result = await service.CreateAsync(new ScheduleEditDto
+        {
+            UserId = "cook-or-missing",
+            WorkingDate = new DateOnly(2026, 12, 15)
+        });
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    private sealed class FakeWaiterChecker(IEnumerable<string> waiterIds) : IUserManagementService
+    {
+        private readonly HashSet<string> _waiters = new(waiterIds, StringComparer.Ordinal);
+
+        public Task<bool> IsWaiterAsync(string userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_waiters.Contains(userId));
+
+        public Task<PagedResult<UserListItemDto>> GetUsersAsync(int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserEditDto?> GetUserForEditAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<WaiterOptionDto>> GetWaitersAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result<string>> CreateUserAsync(CreateUserDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UpdateUserAsync(UserEditDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeleteUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> ResetPasswordAsync(AdminResetPasswordDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UnlockUserAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<RoleListItemDto>> GetRolesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> CreateRoleAsync(string roleName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeleteRoleAsync(string roleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserRolesEditDto?> GetUserRolesAsync(string userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

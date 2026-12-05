@@ -1,3 +1,4 @@
+@inject IRestaurantClock RestaurantClock
 @model PagedResult<IngredientOrderListItemDto>
 @{
     ViewData["Title"] = "Замовлення інгредієнтів";
@@ -33,7 +34,7 @@ else
                 {
                     <tr>
                         <td>#@item.Id</td>
-                        <td>@item.CreateDate.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>@RestaurantClock.ToRestaurantTime(item.CreateDate).ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@item.OrderDate.ToString("dd.MM.yyyy")</td>
                         <td>@item.CookerFullName</td>
                         <td>@item.ItemsCount</td>

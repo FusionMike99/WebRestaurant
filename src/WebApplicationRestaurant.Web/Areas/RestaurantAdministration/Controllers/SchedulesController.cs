@@ -15,7 +15,7 @@ namespace WebApplicationRestaurant.Web.Areas.RestaurantAdministration.Controller
 public sealed class SchedulesController(
     IScheduleService scheduleService,
     IUserManagementService userManagementService,
-    TimeProvider timeProvider) : Controller
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
@@ -39,7 +39,7 @@ public sealed class SchedulesController(
         await PopulateWaitersAsync(null, cancellationToken);
         return View(new ScheduleEditDto
         {
-            WorkingDate = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime)
+            WorkingDate = clock.Today
         });
     }
 

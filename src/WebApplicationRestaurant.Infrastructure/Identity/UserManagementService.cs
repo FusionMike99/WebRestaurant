@@ -15,6 +15,7 @@ public sealed class UserManagementService(
     ApplicationContext context,
     UserManager<User> userManager,
     RoleManager<IdentityRole> roleManager,
+    TimeProvider timeProvider,
     ILogger<UserManagementService> logger) : IUserManagementService
 {
     public async Task<PagedResult<UserListItemDto>> GetUsersAsync(
@@ -23,24 +24,37 @@ public sealed class UserManagementService(
         CancellationToken cancellationToken = default)
     {
         var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
+        var now = timeProvider.GetUtcNow();
         var query = userManager.Users
             .AsNoTracking()
             .OrderBy(u => u.Surname)
-            .ThenBy(u => u.Name);
+            .ThenBy(u => u.Name)
+            .ThenBy(u => u.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var users = await query
             .Skip((normalizedPage - 1) * normalizedSize)
             .Take(normalizedSize)
+            .Select(u => new
+            {
+                u.Id,
+                u.UserName,
+                u.Email,
+                u.Name,
+                u.Surname,
+                u.LockoutEnd
+            })
             .ToListAsync(cancellationToken);
 
         var userIds = users.Select(u => u.Id).ToList();
-        var rolesByUser = await (
-            from ur in context.UserRoles.AsNoTracking()
-            join r in context.Roles.AsNoTracking() on ur.RoleId equals r.Id
-            where userIds.Contains(ur.UserId) && r.Name != null
-            select new { ur.UserId, RoleName = r.Name! })
-            .ToListAsync(cancellationToken);
+        var rolesByUser = userIds.Count == 0
+            ? []
+            : await (
+                from ur in context.UserRoles.AsNoTracking()
+                join r in context.Roles.AsNoTracking() on ur.RoleId equals r.Id
+                where userIds.Contains(ur.UserId) && r.Name != null
+                select new { ur.UserId, RoleName = r.Name! })
+                .ToListAsync(cancellationToken);
 
         var roleLookup = rolesByUser
             .GroupBy(x => x.UserId)
@@ -52,7 +66,8 @@ public sealed class UserManagementService(
             u.Email ?? string.Empty,
             u.Name,
             u.Surname,
-            roleLookup.GetValueOrDefault(u.Id, []))).ToList();
+            roleLookup.GetValueOrDefault(u.Id, []),
+            u.LockoutEnd.HasValue && u.LockoutEnd.Value > now)).ToList();
 
         return new PagedResult<UserListItemDto>(items, normalizedPage, normalizedSize, totalCount);
     }
@@ -83,6 +98,21 @@ public sealed class UserManagementService(
             .ThenBy(w => w.Name)
             .Select(w => new WaiterOptionDto(w.Id, $"{w.Name} {w.Surname}"))
             .ToList();
+    }
+
+    public async Task<bool> IsWaiterAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return false;
+        }
+
+        var normalizedWaiter = AppRoles.Waiter.ToUpperInvariant();
+        return await (
+            from ur in context.UserRoles.AsNoTracking()
+            join r in context.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where ur.UserId == userId && r.NormalizedName == normalizedWaiter
+            select ur.UserId).AnyAsync(cancellationToken);
     }
 
     public async Task<Result<string>> CreateUserAsync(CreateUserDto dto, CancellationToken cancellationToken = default)
@@ -134,12 +164,25 @@ public sealed class UserManagementService(
         return Result.ValidationError(errors);
     }
 
-    public async Task<Result> DeleteUserAsync(string id, CancellationToken cancellationToken = default)
+    public async Task<Result> DeleteUserAsync(
+        string id,
+        string? actorUserId = null,
+        CancellationToken cancellationToken = default)
     {
+        if (!string.IsNullOrWhiteSpace(actorUserId) && string.Equals(id, actorUserId, StringComparison.Ordinal))
+        {
+            return Result.ValidationError("Неможливо видалити власний обліковий запис.");
+        }
+
         var user = await userManager.FindByIdAsync(id);
         if (user is null)
         {
             return Result.NotFound("Користувача не знайдено.");
+        }
+
+        if (await IsLastAdminISAsync(id, cancellationToken))
+        {
+            return Result.ValidationError("У системі має залишатися щонайменше один адміністратор ІС.");
         }
 
         var hasBusinessRecords = await context.Orders.AsNoTracking().AnyAsync(o => o.UserId == id, cancellationToken)
@@ -177,6 +220,7 @@ public sealed class UserManagementService(
         var result = await userManager.ResetPasswordAsync(user, resetToken, dto.NewPassword);
         if (result.Succeeded)
         {
+            await userManager.UpdateSecurityStampAsync(user);
             logger.UserPasswordChanged(user.Id);
             RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "password_reset"));
             return Result.Ok();
@@ -185,6 +229,31 @@ public sealed class UserManagementService(
         var errors = result.Errors.Select(e => e.Description).ToList();
         logger.UserPasswordChangeFailed(user.Id, string.Join("; ", errors));
         return Result.ValidationError(errors);
+    }
+
+    public async Task<Result> UnlockUserAsync(string id, CancellationToken cancellationToken = default)
+    {
+        var user = await userManager.FindByIdAsync(id);
+        if (user is null)
+        {
+            return Result.NotFound("Користувача не знайдено.");
+        }
+
+        var lockoutResult = await userManager.SetLockoutEndDateAsync(user, null);
+        if (!lockoutResult.Succeeded)
+        {
+            return Result.ValidationError(lockoutResult.Errors.Select(e => e.Description));
+        }
+
+        var resetResult = await userManager.ResetAccessFailedCountAsync(user);
+        if (!resetResult.Succeeded)
+        {
+            return Result.ValidationError(resetResult.Errors.Select(e => e.Description));
+        }
+
+        logger.UserUnlocked(user.Id);
+        RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "user_unlocked"));
+        return Result.Ok();
     }
 
     public async Task<IReadOnlyList<RoleListItemDto>> GetRolesAsync(CancellationToken cancellationToken = default) =>
@@ -268,6 +337,7 @@ public sealed class UserManagementService(
     public async Task<Result> UpdateUserRolesAsync(
         string userId,
         IReadOnlyCollection<string> roles,
+        string? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
         var user = await userManager.FindByIdAsync(userId);
@@ -276,13 +346,19 @@ public sealed class UserManagementService(
             return Result.NotFound("Користувача не знайдено.");
         }
 
-        return await context.ExecuteInTransactionAsync(async _ =>
+        return await context.ExecuteInTransactionAsync(async ct =>
         {
             var currentRoles = await userManager.GetRolesAsync(user);
             var desiredRoles = roles.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct(StringComparer.Ordinal).ToList();
 
             var addedRoles = desiredRoles.Except(currentRoles, StringComparer.Ordinal).ToList();
             var removedRoles = currentRoles.Except(desiredRoles, StringComparer.Ordinal).ToList();
+
+            if (removedRoles.Contains(AppRoles.AdminIS, StringComparer.OrdinalIgnoreCase)
+                && await IsLastAdminISAsync(userId, ct))
+            {
+                return Result.ValidationError("У системі має залишатися щонайменше один адміністратор ІС.");
+            }
 
             if (addedRoles.Count > 0)
             {
@@ -302,9 +378,28 @@ public sealed class UserManagementService(
                 }
             }
 
+            if (addedRoles.Count > 0 || removedRoles.Count > 0)
+            {
+                await userManager.UpdateSecurityStampAsync(user);
+            }
+
             logger.UserRolesUpdated(user.Id, string.Join(", ", addedRoles), string.Join(", ", removedRoles));
             RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "roles_updated"));
             return Result.Ok();
         }, cancellationToken);
+    }
+
+    private async Task<bool> IsLastAdminISAsync(string userId, CancellationToken cancellationToken)
+    {
+        var normalizedAdminRole = AppRoles.AdminIS.ToUpperInvariant();
+        var adminUserIds = await (
+            from ur in context.UserRoles.AsNoTracking()
+            join r in context.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where r.NormalizedName == normalizedAdminRole
+            select ur.UserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return adminUserIds.Count == 1 && string.Equals(adminUserIds[0], userId, StringComparison.Ordinal);
     }
 }

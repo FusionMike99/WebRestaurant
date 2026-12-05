@@ -31,7 +31,8 @@ public sealed class IngredientService(
         var query = context.Ingredients
             .AsNoTracking()
             .Where(i => !i.IsArchived)
-            .OrderBy(i => i.Name);
+            .OrderBy(i => i.Name)
+            .ThenBy(i => i.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -67,6 +68,7 @@ public sealed class IngredientService(
             .Select(i => new IngredientEditDto
             {
                 Id = i.Id,
+                Version = i.Version,
                 Name = i.Name,
                 Count = i.Count,
                 DeliveryDate = i.DeliveryDate,
@@ -86,13 +88,20 @@ public sealed class IngredientService(
         {
             Name = dto.Name.Trim(),
             Count = dto.Count,
-            DeliveryDate = dto.DeliveryDate,
+            DeliveryDate = dto.DeliveryDate!.Value,
             IngredientUnitId = dto.IngredientUnitId,
             IsArchived = false
         };
 
         context.Ingredients.Add(ingredient);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError($"Інгредієнт з назвою «{ingredient.Name}» вже існує.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Ingredient), ingredient.Id, "created");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -117,9 +126,11 @@ public sealed class IngredientService(
             return validation;
         }
 
+        context.SetOriginalVersion(ingredient, dto.Version);
+
         ingredient.Name = dto.Name.Trim();
         ingredient.Count = dto.Count;
-        ingredient.DeliveryDate = dto.DeliveryDate;
+        ingredient.DeliveryDate = dto.DeliveryDate!.Value;
         ingredient.IngredientUnitId = dto.IngredientUnitId;
 
         try
@@ -129,6 +140,10 @@ public sealed class IngredientService(
         catch (DbUpdateConcurrencyException)
         {
             return Result.Conflict("Інгредієнт був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError($"Інгредієнт з назвою «{ingredient.Name}» вже існує.");
         }
 
         logger.CatalogOperationCompleted(nameof(Ingredient), ingredient.Id, "updated");
@@ -186,13 +201,18 @@ public sealed class IngredientService(
             errors.Add("Кількість не може бути від'ємною.");
         }
 
+        if (!dto.DeliveryDate.HasValue)
+        {
+            errors.Add("Дата доставки є обов'язковою.");
+        }
+
         if (!await context.IngredientUnits.AsNoTracking().AnyAsync(u => u.Id == dto.IngredientUnitId && !u.IsArchived, cancellationToken))
         {
             errors.Add("Обрана одиниця виміру не існує.");
         }
 
         var duplicateExists = await context.Ingredients.AsNoTracking()
-            .AnyAsync(i => i.Id != excludeId && i.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(i => !i.IsArchived && i.Id != excludeId && i.Name.ToLower() == name.ToLower(), cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Інгредієнт з назвою «{name}» вже існує.");

@@ -12,7 +12,7 @@ namespace WebApplicationRestaurant.Web.Areas.RestaurantAdministration.Controller
 [Authorize(Policy = AppPolicies.AdminRes)]
 public sealed class MenuPlansController(
     IMenuPlanService menuPlanService,
-    TimeProvider timeProvider) : Controller
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
@@ -33,7 +33,7 @@ public sealed class MenuPlansController(
     [HttpGet]
     public IActionResult Create()
     {
-        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+        var today = clock.Today;
         return View(new MenuPlanEditDto
         {
             PlanStartDate = today,
