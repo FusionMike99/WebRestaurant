@@ -33,7 +33,8 @@ public sealed class DishService(
         var query = context.Dishes
             .AsNoTracking()
             .Where(d => !d.IsArchived)
-            .OrderBy(d => d.Name);
+            .OrderBy(d => d.Name)
+            .ThenBy(d => d.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -106,7 +107,14 @@ public sealed class DishService(
         };
 
         context.Dishes.Add(dish);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError($"Страва з назвою «{dish.Name}» вже існує.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "created");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -137,7 +145,14 @@ public sealed class DishService(
         dish.CategoryId = dto.CategoryId;
         dish.DishUnitId = dto.DishUnitId;
 
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError($"Страва з назвою «{dish.Name}» вже існує.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "updated");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -241,7 +256,7 @@ public sealed class DishService(
         }
 
         var selectedItems = items.Where(i => i.IsSelected).ToList();
-        if (selectedItems.Any(i => i.Quantity <= 0))
+        if (selectedItems.Any(i => !i.Quantity.HasValue || i.Quantity.Value <= 0))
         {
             return Result.ValidationError("Кількість інгредієнта в рецепті має бути більшою за 0.");
         }
@@ -256,7 +271,7 @@ public sealed class DishService(
         var desiredMap = selectedItems
             .Where(i => validIngredientIds.Contains(i.IngredientId))
             .GroupBy(i => i.IngredientId)
-            .ToDictionary(g => g.Key, g => g.Last().Quantity);
+            .ToDictionary(g => g.Key, g => g.Last().Quantity!.Value);
 
         dish.RecipeItems.RemoveAll(r => !desiredMap.ContainsKey(r.IngredientId));
 
@@ -320,7 +335,7 @@ public sealed class DishService(
         }
 
         var duplicateExists = await context.Dishes.AsNoTracking()
-            .AnyAsync(d => d.Id != excludeId && d.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(d => !d.IsArchived && d.Id != excludeId && d.Name.ToLower() == name.ToLower(), cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Страва з назвою «{name}» вже існує.");

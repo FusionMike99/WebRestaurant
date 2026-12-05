@@ -32,7 +32,8 @@ public sealed class LookupService<TEntity>(
         var query = context.Set<TEntity>()
             .AsNoTracking()
             .Where(x => !x.IsArchived)
-            .OrderBy(x => x.Name);
+            .OrderBy(x => x.Name)
+            .ThenBy(x => x.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -69,7 +70,7 @@ public sealed class LookupService<TEntity>(
 
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => x.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.Name.ToLower() == name.ToLower(), cancellationToken);
         if (duplicateExists)
         {
             return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
@@ -77,7 +78,14 @@ public sealed class LookupService<TEntity>(
 
         var entity = new TEntity { Name = name, IsArchived = false };
         context.Set<TEntity>().Add(entity);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
+        }
 
         logger.CatalogOperationCompleted(typeof(TEntity).Name, entity.Id, "created");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -104,14 +112,21 @@ public sealed class LookupService<TEntity>(
 
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => x.Id != dto.Id && x.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.Id != dto.Id && x.Name.ToLower() == name.ToLower(), cancellationToken);
         if (duplicateExists)
         {
             return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
         }
 
         entity.Name = name;
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
+        }
 
         logger.CatalogOperationCompleted(typeof(TEntity).Name, entity.Id, "updated");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -168,6 +183,6 @@ public sealed class LookupService<TEntity>(
             return context.Ingredients.AsNoTracking().AnyAsync(i => i.IngredientUnitId == id, cancellationToken);
         }
 
-        return Task.FromResult(false);
+        throw new NotSupportedException($"Reference check is not implemented for {typeof(TEntity).Name}.");
     }
 }

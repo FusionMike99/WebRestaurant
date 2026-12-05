@@ -13,25 +13,26 @@ public interface IOrderService
 {
     Task<IReadOnlyList<OrderCartItemViewDto>> GetCartViewAsync(CancellationToken cancellationToken = default);
     Task<Result> AddDishToCartAsync(int dishId, CancellationToken cancellationToken = default);
-    Result UpdateCartItemQuantity(int dishId, int newQuantity);
-    void RemoveFromCart(int dishId);
-    void ClearCart();
+    Task<Result> UpdateCartItemQuantityAsync(int dishId, int newQuantity, CancellationToken cancellationToken = default);
+    Task RemoveFromCartAsync(int dishId, CancellationToken cancellationToken = default);
+    Task ClearCartAsync(CancellationToken cancellationToken = default);
 
     Task<Result<int>> CreateOrderAsync(int placeId, string waiterUserId, CancellationToken cancellationToken = default);
     Task<PagedResult<OrderListItemDto>> GetWaiterOrdersAsync(string waiterUserId, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<Result<OrderDetailsDto>> GetOrderDetailsForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
     Task<Result> CloseOrderForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
+    Task<Result> CancelOrderForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
 }
 
 public sealed class OrderService(
     IApplicationDbContext context,
     ICartService cartService,
-    TimeProvider timeProvider,
+    IRestaurantClock clock,
     ILogger<OrderService> logger) : IOrderService
 {
     public async Task<IReadOnlyList<OrderCartItemViewDto>> GetCartViewAsync(CancellationToken cancellationToken = default)
     {
-        var entries = cartService.GetItems(CartService.CustomerOrderCartKey);
+        var entries = await cartService.GetItemsAsync(CartService.CustomerOrderCartKey, cancellationToken);
         if (entries.Count == 0)
         {
             return [];
@@ -75,31 +76,41 @@ public sealed class OrderService(
             return Result.NotFound("Страву не знайдено.");
         }
 
-        return cartService.AddOrIncrement(CartService.CustomerOrderCartKey, dishId, 1m);
+        var today = clock.Today;
+        var inActiveMenu = await context.MenuPlans
+            .AsNoTracking()
+            .Where(mp => today >= mp.PlanStartDate && today <= mp.PlanEndDate)
+            .AnyAsync(mp => mp.Dishes.Any(d => d.Id == dishId && !d.IsArchived), cancellationToken);
+        if (!inActiveMenu)
+        {
+            return Result.ValidationError("Обрана страва відсутня в активному плані меню на сьогодні.");
+        }
+
+        return await cartService.AddOrIncrementAsync(CartService.CustomerOrderCartKey, dishId, 1m, cancellationToken);
     }
 
-    public Result UpdateCartItemQuantity(int dishId, int newQuantity)
+    public async Task<Result> UpdateCartItemQuantityAsync(int dishId, int newQuantity, CancellationToken cancellationToken = default)
     {
         if (newQuantity <= 0)
         {
             return Result.ValidationError("Кількість страв має бути більшою за 0.");
         }
 
-        return cartService.UpdateQuantity(CartService.CustomerOrderCartKey, dishId, newQuantity);
+        return await cartService.UpdateQuantityAsync(CartService.CustomerOrderCartKey, dishId, newQuantity, cancellationToken);
     }
 
-    public void RemoveFromCart(int dishId) =>
-        cartService.Remove(CartService.CustomerOrderCartKey, dishId);
+    public Task RemoveFromCartAsync(int dishId, CancellationToken cancellationToken = default) =>
+        cartService.RemoveAsync(CartService.CustomerOrderCartKey, dishId, cancellationToken);
 
-    public void ClearCart() =>
-        cartService.Clear(CartService.CustomerOrderCartKey);
+    public Task ClearCartAsync(CancellationToken cancellationToken = default) =>
+        cartService.ClearAsync(CartService.CustomerOrderCartKey, cancellationToken);
 
     public async Task<Result<int>> CreateOrderAsync(
         int placeId,
         string waiterUserId,
         CancellationToken cancellationToken = default)
     {
-        var cartItems = cartService.GetItems(CartService.CustomerOrderCartKey);
+        var cartItems = await cartService.GetItemsAsync(CartService.CustomerOrderCartKey, cancellationToken);
 
         using var activity = RestaurantTelemetry.ActivitySource.StartActivity("Order.Create");
         activity?.SetTag("order.place_id", placeId);
@@ -125,11 +136,15 @@ public sealed class OrderService(
             return Result<int>.ValidationError("Обраний столик не існує.");
         }
 
+        var today = clock.Today;
         var requestedDishIds = cartItems.Select(c => c.ItemId).Distinct().ToList();
-        var dishPrices = await context.Dishes
+        var dishPrices = await context.MenuPlans
             .AsNoTracking()
+            .Where(mp => today >= mp.PlanStartDate && today <= mp.PlanEndDate)
+            .SelectMany(mp => mp.Dishes)
             .Where(d => !d.IsArchived && requestedDishIds.Contains(d.Id))
             .Select(d => new { d.Id, d.Cost })
+            .Distinct()
             .ToDictionaryAsync(d => d.Id, d => d.Cost, cancellationToken);
 
         var orderItems = new List<OrderItem>();
@@ -145,7 +160,7 @@ public sealed class OrderService(
             if (!dishPrices.TryGetValue(entry.ItemId, out var unitPrice))
             {
                 logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
-                return Result<int>.ValidationError("Одна або кілька страв у кошику більше недоступні.");
+                return Result<int>.ValidationError("Одна або кілька страв у кошику відсутні в активному меню на сьогодні.");
             }
 
             orderItems.Add(new OrderItem
@@ -159,7 +174,7 @@ public sealed class OrderService(
 
         var order = new Order
         {
-            CreateTime = timeProvider.GetUtcNow(),
+            CreateTime = clock.UtcNow,
             PlaceId = placeId,
             UserId = waiterUserId,
             Status = CustomerOrderStatus.Open,
@@ -170,7 +185,7 @@ public sealed class OrderService(
         context.Orders.Add(order);
         await context.SaveChangesAsync(cancellationToken);
 
-        cartService.Clear(CartService.CustomerOrderCartKey);
+        await cartService.ClearAsync(CartService.CustomerOrderCartKey, cancellationToken);
 
         activity?.SetTag("order.id", order.Id);
         logger.OrderCreated(order.Id, order.PlaceId, order.Items.Count, order.Amount, order.UserId);
@@ -190,7 +205,8 @@ public sealed class OrderService(
         var query = context.Orders
             .AsNoTracking()
             .Where(o => o.UserId == waiterUserId)
-            .OrderByDescending(o => o.CreateTime);
+            .OrderByDescending(o => o.CreateTime)
+            .ThenByDescending(o => o.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -217,7 +233,6 @@ public sealed class OrderService(
     {
         var order = await context.Orders
             .AsNoTracking()
-            .AsSplitQuery()
             .Where(o => o.Id == orderId)
             .Select(o => new
             {
@@ -289,9 +304,9 @@ public sealed class OrderService(
             return Result.Forbidden("Ви не можете закрити чуже замовлення.");
         }
 
-        if (order.Status == CustomerOrderStatus.Closed)
+        if (order.Status != CustomerOrderStatus.Open)
         {
-            return Result.ValidationError("Замовлення вже закрито.");
+            return Result.ValidationError("Замовлення вже закрито або скасовано.");
         }
 
         var unreadyCount = order.CountUnreadyItems();
@@ -301,7 +316,10 @@ public sealed class OrderService(
             return Result.ValidationError("Не приготовлені всі страви.");
         }
 
-        order.TryClose(timeProvider.GetUtcNow());
+        if (!order.TryClose(clock.UtcNow))
+        {
+            return Result.ValidationError("Неможливо закрити замовлення.");
+        }
 
         try
         {
@@ -314,6 +332,53 @@ public sealed class OrderService(
 
         logger.OrderClosed(order.Id, order.PlaceId);
         RestaurantTelemetry.OrdersClosed.Add(1);
+        return Result.Ok();
+    }
+
+    public async Task<Result> CancelOrderForWaiterAsync(
+        int orderId,
+        string waiterUserId,
+        CancellationToken cancellationToken = default)
+    {
+        using var activity = RestaurantTelemetry.ActivitySource.StartActivity("Order.Cancel");
+        activity?.SetTag("order.id", orderId);
+
+        var order = await context.Orders
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (order is null)
+        {
+            logger.OrderNotFound(orderId);
+            return Result.NotFound();
+        }
+
+        if (!string.Equals(order.UserId, waiterUserId, StringComparison.Ordinal))
+        {
+            logger.OrderAccessForbidden(orderId, waiterUserId);
+            return Result.Forbidden("Ви не можете скасувати чуже замовлення.");
+        }
+
+        if (order.Status != CustomerOrderStatus.Open)
+        {
+            return Result.ValidationError("Замовлення вже закрито або скасовано.");
+        }
+
+        if (!order.TryCancel(clock.UtcNow))
+        {
+            return Result.ValidationError("Неможливо скасувати замовлення: частина страв уже прийнята в роботу або готова.");
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+
+        logger.OrderCancelled(order.Id, order.PlaceId, waiterUserId);
         return Result.Ok();
     }
 }

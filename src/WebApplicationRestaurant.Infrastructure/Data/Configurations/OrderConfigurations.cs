@@ -24,7 +24,9 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .IsRequired();
 
         entity.HasIndex(e => new { e.UserId, e.CreateTime });
-        entity.HasIndex(e => e.Status);
+        entity.HasIndex(e => new { e.CreateTime, e.Id })
+            .HasDatabaseName("ix_orders_open_create_time_id")
+            .HasFilter("status = 1");
 
         entity.HasOne(o => o.Place)
             .WithMany(p => p.Orders)
@@ -60,7 +62,9 @@ public sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
             .HasConversion<int>()
             .HasDefaultValue(DishPreparationStatus.Awaiting);
 
-        entity.HasIndex(oi => oi.Status);
+        entity.HasIndex(oi => new { oi.OrderId, oi.DishId })
+            .HasDatabaseName("ix_order_items_pending_order_id_dish_id")
+            .HasFilter("status <> 3");
 
         entity.HasOne(oi => oi.Order)
             .WithMany(o => o.Items)

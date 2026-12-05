@@ -1,14 +1,17 @@
+using System.Data.Common;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Npgsql;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Domain.Entities;
 
 namespace WebApplicationRestaurant.Infrastructure.Data;
 
 public class ApplicationContext(DbContextOptions<ApplicationContext> options)
-    : IdentityDbContext<User>(options), IApplicationDbContext
+    : IdentityDbContext<User>(options), IApplicationDbContext, IDataProtectionKeyContext
 {
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Dish> Dishes => Set<Dish>();
@@ -24,6 +27,7 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
     public DbSet<Place> Places => Set<Place>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
     public DbSet<Schedule> Schedules => Set<Schedule>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     public async Task<TResult> ExecuteInTransactionAsync<TResult>(
         Func<CancellationToken, Task<TResult>> operation,
@@ -34,18 +38,45 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
             return await operation(cancellationToken);
         }
 
-        await using var transaction = await Database.BeginTransactionAsync(cancellationToken);
-        try
+        var strategy = Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async ct =>
         {
-            var result = await operation(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return result;
-        }
-        catch
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            try
+            {
+                var result = await operation(ct);
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(ct);
+                throw;
+            }
+        }, cancellationToken);
+    }
+
+    public void SetOriginalVersion<TEntity>(TEntity entity, uint version) where TEntity : class =>
+        Entry(entity).Property<uint>("Version").OriginalValue = version;
+
+    public bool IsUniqueOrExclusionViolation(DbUpdateException exception)
+    {
+        if (exception.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ExclusionViolation
+            })
         {
-            await transaction.RollbackAsync(cancellationToken);
-            throw;
+            return true;
         }
+
+        if (exception.InnerException is DbException dbException
+            && string.Equals(dbException.GetType().Name, "SqliteException", StringComparison.Ordinal)
+            && dbException.GetType().GetProperty("SqliteErrorCode")?.GetValue(dbException) is 19)
+        {
+            return true;
+        }
+
+        return false;
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

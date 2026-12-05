@@ -207,4 +207,22 @@ public static partial class LogEvents
         Level = LogLevel.Information,
         Message = "Catalog entity {EntityType} ({EntityId}) operation {Operation} completed.")]
     public static partial void CatalogOperationCompleted(this ILogger logger, string entityType, int entityId, string operation);
+
+    [LoggerMessage(
+        EventId = 6002,
+        Level = LogLevel.Warning,
+        Message = "Corrupted session cart payload for key {CartKey}; resetting cart.")]
+    public static partial void SessionCartCorrupted(this ILogger logger, string cartKey, Exception exception);
+
+    [LoggerMessage(
+        EventId = 2018,
+        Level = LogLevel.Information,
+        Message = "Unlocked user {TargetUserId}.")]
+    public static partial void UserUnlocked(this ILogger logger, string targetUserId);
+
+    [LoggerMessage(
+        EventId = 3007,
+        Level = LogLevel.Information,
+        Message = "Cancelled customer order {OrderId} for place {PlaceId} by waiter {WaiterUserId}.")]
+    public static partial void OrderCancelled(this ILogger logger, int orderId, int placeId, string waiterUserId);
 }

@@ -11,9 +11,9 @@ public sealed class CartServiceTests
     {
         var service = new CartService(new InMemoryCartStore());
 
-        var first = service.AddOrIncrement("k", 10, 1m);
-        var second = service.AddOrIncrement("k", 10, 2m);
-        var items = service.GetItems("k");
+        var first = await service.AddOrIncrementAsync("k", 10, 1m);
+        var second = await service.AddOrIncrementAsync("k", 10, 2m);
+        var items = await service.GetItemsAsync("k");
 
         var item = await Assert.That(items).HasSingleItem();
         using (Assert.Multiple())
@@ -33,12 +33,12 @@ public sealed class CartServiceTests
     {
         var service = new CartService(new InMemoryCartStore());
 
-        var result = service.AddOrIncrement("k", itemId, (decimal)step);
+        var result = await service.AddOrIncrementAsync("k", itemId, (decimal)step);
 
         using (Assert.Multiple())
         {
             await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
-            await Assert.That(service.GetItems("k")).IsEmpty();
+            await Assert.That(await service.GetItemsAsync("k")).IsEmpty();
         }
     }
 
@@ -48,11 +48,11 @@ public sealed class CartServiceTests
     public async Task UpdateQuantity_RejectsNonPositiveQuantity(double invalidQuantity)
     {
         var service = new CartService(new InMemoryCartStore());
-        service.AddOrIncrement("k", 10, 3m);
+        await service.AddOrIncrementAsync("k", 10, 3m);
 
-        var result = service.UpdateQuantity("k", 10, (decimal)invalidQuantity);
+        var result = await service.UpdateQuantityAsync("k", 10, (decimal)invalidQuantity);
 
-        var item = await Assert.That(service.GetItems("k")).HasSingleItem();
+        var item = await Assert.That(await service.GetItemsAsync("k")).HasSingleItem();
         using (Assert.Multiple())
         {
             await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
@@ -64,11 +64,11 @@ public sealed class CartServiceTests
     public async Task UpdateQuantity_ReturnsNotFoundWhenItemNotInCart()
     {
         var service = new CartService(new InMemoryCartStore());
-        service.AddOrIncrement("k", 10, 1m);
+        await service.AddOrIncrementAsync("k", 10, 1m);
 
-        var result = service.UpdateQuantity("k", 999, 5m);
+        var result = await service.UpdateQuantityAsync("k", 999, 5m);
 
-        var item = await Assert.That(service.GetItems("k")).HasSingleItem();
+        var item = await Assert.That(await service.GetItemsAsync("k")).HasSingleItem();
         using (Assert.Multiple())
         {
             await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
@@ -81,10 +81,10 @@ public sealed class CartServiceTests
     public async Task UpdateQuantity_UpdatesExistingItemQuantity()
     {
         var service = new CartService(new InMemoryCartStore());
-        service.AddOrIncrement("k", 10, 1m);
+        await service.AddOrIncrementAsync("k", 10, 1m);
 
-        var result = service.UpdateQuantity("k", 10, 5m);
-        var items = service.GetItems("k");
+        var result = await service.UpdateQuantityAsync("k", 10, 5m);
+        var items = await service.GetItemsAsync("k");
 
         var item = await Assert.That(items).HasSingleItem();
         using (Assert.Multiple())
@@ -98,21 +98,21 @@ public sealed class CartServiceTests
     public async Task Remove_DeletesItemFromCart()
     {
         var service = new CartService(new InMemoryCartStore());
-        service.AddOrIncrement("k", 10, 1m);
+        await service.AddOrIncrementAsync("k", 10, 1m);
 
-        service.Remove("k", 10);
+        await service.RemoveAsync("k", 10);
 
-        await Assert.That(service.GetItems("k")).IsEmpty();
+        await Assert.That(await service.GetItemsAsync("k")).IsEmpty();
     }
 
     [Test]
     public async Task Clear_RemovesAllItemsFromCart()
     {
         var service = new CartService(new InMemoryCartStore());
-        service.AddOrIncrement("k", 20, 1m);
+        await service.AddOrIncrementAsync("k", 20, 1m);
 
-        service.Clear("k");
+        await service.ClearAsync("k");
 
-        await Assert.That(service.GetItems("k")).IsEmpty();
+        await Assert.That(await service.GetItemsAsync("k")).IsEmpty();
     }
 }

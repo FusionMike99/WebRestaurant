@@ -109,20 +109,48 @@ public sealed class DishesController(
     [HttpPost]
     public async Task<IActionResult> EditRecipe(DishRecipeEditDto model, CancellationToken cancellationToken)
     {
-        var result = await dishService.UpdateRecipeAsync(model.DishId, model.Items, cancellationToken);
-        if (result.Status == ResultStatus.NotFound)
+        for (var i = 0; i < model.Items.Count; i++)
+        {
+            if (!model.Items[i].IsSelected)
+            {
+                ModelState.Remove($"Items[{i}].Quantity");
+            }
+        }
+
+        if (ModelState.IsValid)
+        {
+            var result = await dishService.UpdateRecipeAsync(model.DishId, model.Items, cancellationToken);
+            if (result.Status == ResultStatus.NotFound)
+            {
+                return NotFound();
+            }
+
+            if (result.IsSuccess)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            ModelState.AddResultErrors(result);
+        }
+
+        var refreshed = await dishService.GetRecipeForEditAsync(model.DishId, cancellationToken);
+        if (refreshed is null)
         {
             return NotFound();
         }
 
-        if (result.IsSuccess)
+        var metadataById = refreshed.Items.ToDictionary(i => i.IngredientId);
+        model.DishName = refreshed.DishName;
+        foreach (var item in model.Items)
         {
-            return RedirectToAction(nameof(Index));
+            if (metadataById.TryGetValue(item.IngredientId, out var meta))
+            {
+                item.IngredientName = meta.IngredientName;
+                item.UnitName = meta.UnitName;
+            }
         }
 
-        ModelState.AddResultErrors(result);
-        var refreshed = await dishService.GetRecipeForEditAsync(model.DishId, cancellationToken);
-        return refreshed is null ? NotFound() : View(refreshed);
+        return View(model);
     }
 
     [HttpGet]

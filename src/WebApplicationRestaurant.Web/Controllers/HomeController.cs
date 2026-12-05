@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.Observability;
 using WebApplicationRestaurant.Application.Services.Scheduling;
 using WebApplicationRestaurant.Domain.Constants;
@@ -11,7 +12,7 @@ namespace WebApplicationRestaurant.Web.Controllers;
 
 public sealed class HomeController(
     IScheduleService scheduleService,
-    TimeProvider timeProvider,
+    IRestaurantClock clock,
     ILogger<HomeController> logger) : Controller
 {
     [Authorize]
@@ -21,7 +22,7 @@ public sealed class HomeController(
         var waiterPlaces = isWaiter && User.FindFirstValue(ClaimTypes.NameIdentifier) is { Length: > 0 } userId
             ? await scheduleService.GetWaiterPlacesForDateAsync(
                 userId,
-                DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime),
+                clock.Today,
                 cancellationToken)
             : [];
 

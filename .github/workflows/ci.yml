@@ -10,6 +10,30 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: dbrestaurant
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dbrestaurant"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +50,8 @@ jobs:
         run: dotnet build WebApplicationRestaurant.slnx --configuration Release --no-restore
 
       - name: Run unit & integration tests (TRX + Cobertura coverage)
+        env:
+          TEST_POSTGRES_CONNECTION: "Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=postgres"
         run: >-
           dotnet test
           --solution WebApplicationRestaurant.slnx

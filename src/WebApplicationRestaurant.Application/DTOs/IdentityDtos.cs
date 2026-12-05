@@ -8,7 +8,8 @@ public sealed record UserListItemDto(
     string Email,
     string Name,
     string Surname,
-    IReadOnlyList<string> Roles);
+    IReadOnlyList<string> Roles,
+    bool IsLockedOut = false);
 
 public sealed record WaiterOptionDto(string Id, string FullName);
 

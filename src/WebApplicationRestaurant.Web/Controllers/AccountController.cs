@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using WebApplicationRestaurant.Application.Observability;
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Web.ViewModels;
@@ -20,6 +21,7 @@ public sealed class AccountController(
 
     [HttpPost]
     [AllowAnonymous]
+    [EnableRateLimiting("login")]
     public async Task<IActionResult> Login(LoginViewModel model)
     {
         if (!ModelState.IsValid)
@@ -35,6 +37,7 @@ public sealed class AccountController(
 
         if (result.Succeeded)
         {
+            HttpContext.Session.Clear();
             var user = await userManager.FindByNameAsync(model.UserName);
             logger.UserLoginSucceeded(user?.Id ?? "unknown");
             RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", "succeeded"));
@@ -63,6 +66,7 @@ public sealed class AccountController(
     public async Task<IActionResult> Logout()
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";
+        HttpContext.Session.Clear();
         await signInManager.SignOutAsync();
         logger.UserLoggedOut(userId);
         return RedirectToAction("Login", "Account");

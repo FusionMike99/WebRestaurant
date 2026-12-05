@@ -31,6 +31,7 @@ public class Reservation
     public int PlaceId { get; set; }
     public string ReserverName { get; set; } = string.Empty;
     public DateTimeOffset ReserveTime { get; set; }
+    public DateTimeOffset ReserveEndTime { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public uint Version { get; set; }

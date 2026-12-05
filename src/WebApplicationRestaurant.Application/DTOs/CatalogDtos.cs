@@ -63,16 +63,25 @@ public sealed class DishEditDto
     public int DishUnitId { get; set; }
 }
 
-public sealed class RecipeItemInputDto
+public sealed class RecipeItemInputDto : IValidatableObject
 {
     public int IngredientId { get; set; }
     public string IngredientName { get; set; } = string.Empty;
     public string UnitName { get; set; } = string.Empty;
     public bool IsSelected { get; set; }
 
-    [Range(0.001, 100000, ErrorMessage = "Кількість має бути більшою за 0.")]
     [Display(Name = "Кількість")]
-    public decimal Quantity { get; set; } = 1m;
+    public decimal? Quantity { get; set; } = 1m;
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (IsSelected && (!Quantity.HasValue || Quantity.Value < 0.001m || Quantity.Value > 100000m))
+        {
+            yield return new ValidationResult(
+                "Кількість має бути від 0.001 до 100000.",
+                [nameof(Quantity)]);
+        }
+    }
 }
 
 public sealed class DishRecipeEditDto
@@ -92,6 +101,7 @@ public sealed record IngredientListItemDto(
 public sealed class IngredientEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Required(ErrorMessage = "Назва інгредієнта є обов'язковою.")]
     [StringLength(150, MinimumLength = 1, ErrorMessage = "Довжина назви має бути від 1 до 150 символів.")]
@@ -102,9 +112,10 @@ public sealed class IngredientEditDto
     [Display(Name = "Кількість")]
     public decimal Count { get; set; }
 
+    [Required(ErrorMessage = "Дата доставки є обов'язковою.")]
     [Display(Name = "Дата доставки")]
     [DataType(DataType.Date)]
-    public DateOnly DeliveryDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
+    public DateOnly? DeliveryDate { get; set; }
 
     [Range(1, int.MaxValue, ErrorMessage = "Оберіть одиницю виміру.")]
     [Display(Name = "Одиниця виміру")]

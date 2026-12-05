@@ -1,0 +1,50 @@
+@model DishDetailsDto
+@{
+    ViewData["Title"] = $"Рецепт страви: {Model.Name}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Техкарта страви: @Model.Name</h1>
+    <a asp-action="Index" class="btn btn-secondary">Повернутися до черги</a>
+</div>
+
+<dl class="row mb-4">
+    <dt class="col-sm-3">Категорія</dt>
+    <dd class="col-sm-9">@Model.CategoryName</dd>
+
+    <dt class="col-sm-3">Вихід / Вага</dt>
+    <dd class="col-sm-9">@Model.Weight.ToString("0.###") @Model.DishUnitName</dd>
+</dl>
+
+<h2 class="h5 mb-3">Склад інгредієнтів (на 1 порцію)</h2>
+
+@if (Model.RecipeItems.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Для цієї страви ще не задано інгредієнтів у рецепті.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Інгредієнт</th>
+                    <th class="text-end">Норма витрати</th>
+                    <th>Одиниця виміру</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.RecipeItems)
+                {
+                    <tr>
+                        <td class="fw-semibold">@item.IngredientName</td>
+                        <td class="text-end">@item.Quantity.ToString("0.###")</td>
+                        <td>@item.UnitName</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

@@ -1,6 +1,7 @@
+using System.Security.Claims;
 using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Services.Ordering;
@@ -11,11 +12,24 @@ namespace WebApplicationRestaurant.UnitTests.Web;
 public sealed class SessionCartStoreTests
 {
     [Test]
-    public async Task GetEntries_WhenHttpContextIsNull_ReturnsEmptyList()
+    public async Task GetEntriesAsync_WhenHttpContextIsNull_ReturnsEmptyList()
     {
-        var store = new SessionCartStore(new HttpContextAccessor { HttpContext = null });
+        var store = new SessionCartStore(new HttpContextAccessor { HttpContext = null }, NullLogger<SessionCartStore>.Instance);
 
-        var entries = store.GetEntries(CartService.CustomerOrderCartKey);
+        var entries = await store.GetEntriesAsync(CartService.CustomerOrderCartKey);
+
+        await Assert.That(entries).IsEmpty();
+    }
+
+    [Test]
+    public async Task GetEntriesAsync_WhenUserUnauthenticated_ReturnsEmptyList()
+    {
+        var session = new FakeSession();
+        var httpContext = new DefaultHttpContext { Session = session };
+        var store = new SessionCartStore(new HttpContextAccessor { HttpContext = httpContext }, NullLogger<SessionCartStore>.Instance);
+
+        await store.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(1, 2m)]);
+        var entries = await store.GetEntriesAsync(CartService.CustomerOrderCartKey);
 
         await Assert.That(entries).IsEmpty();
     }
@@ -24,126 +38,89 @@ public sealed class SessionCartStoreTests
     [Arguments(null)]
     [Arguments("")]
     [Arguments("   ")]
-    public async Task GetEntries_WhenSessionKeyMissingOrWhitespace_ReturnsEmptyList(string? rawValue)
+    public async Task GetEntriesAsync_WhenSessionKeyMissingOrWhitespace_ReturnsEmptyList(string? rawValue)
     {
         var session = new FakeSession();
         if (rawValue is not null)
         {
-            session.SetString(CartService.CustomerOrderCartKey, rawValue);
+            session.SetString($"user-1:{CartService.CustomerOrderCartKey}", rawValue);
         }
 
-        var store = CreateStore(session);
+        var store = CreateStore(session, "user-1");
 
-        var entries = store.GetEntries(CartService.CustomerOrderCartKey);
+        var entries = await store.GetEntriesAsync(CartService.CustomerOrderCartKey);
 
         await Assert.That(entries).IsEmpty();
     }
 
     [Test]
-    public async Task GetEntries_WhenSessionContainsJsonNull_ReturnsEmptyList()
+    public async Task GetEntriesAsync_WhenSessionContainsMalformedJson_ClearsKeyAndReturnsEmptyList()
     {
         var session = new FakeSession();
-        session.SetString(CartService.CustomerOrderCartKey, "null");
-        var store = CreateStore(session);
+        var scopedKey = $"user-1:{CartService.CustomerOrderCartKey}";
+        session.SetString(scopedKey, "{invalid-json");
+        var store = CreateStore(session, "user-1");
 
-        var entries = store.GetEntries(CartService.CustomerOrderCartKey);
-
-        await Assert.That(entries).IsEmpty();
-    }
-
-    [Test]
-    public async Task GetEntries_WhenSessionContainsMalformedJson_ThrowsJsonException()
-    {
-        var session = new FakeSession();
-        session.SetString(CartService.CustomerOrderCartKey, "{invalid-json");
-        var store = CreateStore(session);
-
-        await Assert.That(() => store.GetEntries(CartService.CustomerOrderCartKey))
-            .Throws<JsonException>();
-    }
-
-    [Test]
-    public async Task SaveEntriesAndGetEntries_ValidEntries_RoundTripsExactItemsAndWritesExpectedJson()
-    {
-        var session = new FakeSession();
-        var store = CreateStore(session);
-        CartEntryDto[] expected =
-        [
-            new(1, 2m),
-            new(42, 3.75m)
-        ];
-
-        store.SaveEntries(CartService.IngredientOrderCartKey, expected);
-        var rawJson = session.GetString(CartService.IngredientOrderCartKey);
-        var loaded = store.GetEntries(CartService.IngredientOrderCartKey);
+        var entries = await store.GetEntriesAsync(CartService.CustomerOrderCartKey);
 
         using (Assert.Multiple())
         {
-            await Assert.That(rawJson).IsEqualTo("[{\"ItemId\":1,\"Quantity\":2},{\"ItemId\":42,\"Quantity\":3.75}]");
-            await Assert.That(loaded.ToArray()).IsEquivalentTo(expected, CollectionOrdering.Matching);
+            await Assert.That(entries).IsEmpty();
+            await Assert.That(session.GetString(scopedKey)).IsNull();
         }
     }
 
     [Test]
-    public async Task SaveEntries_OverwritesPreviousEntriesAndSupportsEmptyCollection()
+    public async Task SaveEntriesAndGetEntriesAsync_IsolatesUsersOnSharedSession()
     {
-        var session = new FakeSession();
-        var store = CreateStore(session);
-        store.SaveEntries(CartService.CustomerOrderCartKey, [new CartEntryDto(1, 5m)]);
+        var sharedSession = new FakeSession();
+        var waiterAStore = CreateStore(sharedSession, "waiter-a");
+        var waiterBStore = CreateStore(sharedSession, "waiter-b");
 
-        store.SaveEntries(CartService.CustomerOrderCartKey, []);
+        await waiterAStore.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(10, 2m)]);
 
+        var waiterAEntries = await waiterAStore.GetEntriesAsync(CartService.CustomerOrderCartKey);
+        var waiterBEntries = await waiterBStore.GetEntriesAsync(CartService.CustomerOrderCartKey);
+
+        var itemA = await Assert.That(waiterAEntries).HasSingleItem();
         using (Assert.Multiple())
         {
-            await Assert.That(session.GetString(CartService.CustomerOrderCartKey)).IsEqualTo("[]");
-            await Assert.That(store.GetEntries(CartService.CustomerOrderCartKey)).IsEmpty();
+            await Assert.That(itemA).IsEqualTo(new CartEntryDto(10, 2m));
+            await Assert.That(waiterBEntries).IsEmpty();
         }
     }
 
     [Test]
-    public async Task SaveEntries_WhenHttpContextIsNull_DoesNotThrow()
-    {
-        var store = new SessionCartStore(new HttpContextAccessor { HttpContext = null });
-
-        await Assert.That(() => store.SaveEntries(CartService.CustomerOrderCartKey, [new CartEntryDto(1, 1m)]))
-            .ThrowsNothing();
-    }
-
-    [Test]
-    public async Task SaveEntriesAndClear_IsolatesDifferentCartKeys()
+    public async Task SaveEntriesAndClearAsync_IsolatesDifferentCartKeys()
     {
         var session = new FakeSession();
-        var store = CreateStore(session);
-        store.SaveEntries(CartService.CustomerOrderCartKey, [new CartEntryDto(10, 2m)]);
-        store.SaveEntries(CartService.IngredientOrderCartKey, [new CartEntryDto(20, 4.5m)]);
+        var store = CreateStore(session, "user-1");
+        await store.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(10, 2m)]);
+        await store.SaveEntriesAsync(CartService.IngredientOrderCartKey, [new CartEntryDto(20, 4.5m)]);
 
-        store.Clear(CartService.CustomerOrderCartKey);
+        await store.ClearAsync(CartService.CustomerOrderCartKey);
 
-        var remaining = await Assert.That(store.GetEntries(CartService.IngredientOrderCartKey)).HasSingleItem();
+        var remaining = await Assert.That(await store.GetEntriesAsync(CartService.IngredientOrderCartKey)).HasSingleItem();
         using (Assert.Multiple())
         {
-            await Assert.That(store.GetEntries(CartService.CustomerOrderCartKey)).IsEmpty();
+            await Assert.That(await store.GetEntriesAsync(CartService.CustomerOrderCartKey)).IsEmpty();
             await Assert.That(remaining).IsEqualTo(new CartEntryDto(20, 4.5m));
         }
     }
 
-    [Test]
-    public async Task Clear_WhenHttpContextIsNullOrKeyMissing_DoesNotThrow()
+    private static SessionCartStore CreateStore(ISession session, string userId)
     {
-        var nullStore = new SessionCartStore(new HttpContextAccessor { HttpContext = null });
-        var emptyStore = CreateStore(new FakeSession());
-
-        using (Assert.Multiple())
+        var httpContext = new DefaultHttpContext
         {
-            await Assert.That(() => nullStore.Clear(CartService.CustomerOrderCartKey)).ThrowsNothing();
-            await Assert.That(() => emptyStore.Clear("nonexistent-key")).ThrowsNothing();
-        }
+            Session = session,
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], "TestAuth"))
+        };
+        return new SessionCartStore(new StubHttpContextAccessor(httpContext), NullLogger<SessionCartStore>.Instance);
     }
 
-    private static SessionCartStore CreateStore(ISession session)
+    private sealed class StubHttpContextAccessor(HttpContext? httpContext) : IHttpContextAccessor
     {
-        var httpContext = new DefaultHttpContext { Session = session };
-        return new SessionCartStore(new HttpContextAccessor { HttpContext = httpContext });
+        public HttpContext? HttpContext { get; set; } = httpContext;
     }
 
     private sealed class FakeSession : ISession

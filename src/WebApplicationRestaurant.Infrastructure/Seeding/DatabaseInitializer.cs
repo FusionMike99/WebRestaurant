@@ -18,29 +18,58 @@ public sealed class DatabaseInitializer(
     IHostEnvironment environment,
     ILogger<DatabaseInitializer> logger)
 {
+    private const long AdvisoryLockId = 84729104;
+
     public async Task InitializeAsync(bool applyMigrations = false, CancellationToken cancellationToken = default)
     {
-        if (applyMigrations && context.Database.IsRelational())
+        var isNpgsql = context.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        var lockAcquired = false;
+
+        if (isNpgsql)
         {
-            await context.Database.MigrateAsync(cancellationToken);
+            await context.Database.OpenConnectionAsync(cancellationToken);
+            await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_lock({AdvisoryLockId});", cancellationToken);
+            lockAcquired = true;
         }
 
-        await SeedReferenceDataAsync(cancellationToken);
-        await SeedRolesAsync();
-
-        var seedDemoUsers = environment.IsDevelopment()
-            || configuration.GetValue("Seeding:SeedDemoUsers", false);
-
-        if (seedDemoUsers)
+        try
         {
-            await SeedDemoUsersAsync();
-        }
-        else
-        {
-            await SeedBootstrapAdminFromConfigAsync();
-        }
+            if (applyMigrations && context.Database.IsRelational())
+            {
+                await context.Database.MigrateAsync(cancellationToken);
+            }
 
-        logger.DatabaseSeedCompleted();
+            await SeedReferenceDataAsync(cancellationToken);
+            await SeedRolesAsync();
+
+            var seedDemoUsers = environment.IsDevelopment()
+                || configuration.GetValue("Seeding:SeedDemoUsers", false);
+
+            if (seedDemoUsers)
+            {
+                await SeedDemoUsersAsync();
+            }
+            else
+            {
+                await SeedBootstrapAdminFromConfigAsync();
+            }
+
+            logger.DatabaseSeedCompleted();
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                try
+                {
+                    await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({AdvisoryLockId});", CancellationToken.None);
+                }
+                finally
+                {
+                    await context.Database.CloseConnectionAsync();
+                }
+            }
+        }
     }
 
     private async Task SeedReferenceDataAsync(CancellationToken cancellationToken)
@@ -139,6 +168,16 @@ public sealed class DatabaseInitializer(
         var existing = await userManager.FindByNameAsync(userName);
         if (existing is not null)
         {
+            if (!await userManager.IsInRoleAsync(existing, role))
+            {
+                var ensureRoleResult = await userManager.AddToRoleAsync(existing, role);
+                if (!ensureRoleResult.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        $"Failed to restore role '{role}' for user '{userName}': {string.Join("; ", ensureRoleResult.Errors.Select(e => e.Description))}");
+                }
+            }
+
             return;
         }
 

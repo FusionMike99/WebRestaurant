@@ -1,3 +1,4 @@
+@inject IRestaurantClock RestaurantClock
 @model PlaceDetailsDto
 @{
     ViewData["Title"] = $"Столик №{Model.Number} — Бронювання";
@@ -7,14 +8,13 @@
     <h1 class="h3 mb-0">Столик №@Model.Number</h1>
     <div class="d-flex gap-2">
         <a asp-action="BookTable" asp-route-id="@Model.Id" class="btn btn-primary">Забронювати столик</a>
-        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Редагувати</a>
         <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
     </div>
 </div>
 
 <h2 class="h5 mb-3">Список бронювань</h2>
 
-@if (Model.Reservations.Count == 0)
+@if (Model.Reservations.Items.Count == 0)
 {
     <div class="alert alert-info" role="alert">
         Для цього столика бронювань ще немає.
@@ -34,12 +34,12 @@ else
                 </tr>
             </thead>
             <tbody>
-                @foreach (var reservation in Model.Reservations)
+                @foreach (var reservation in Model.Reservations.Items)
                 {
                     <tr>
                         <td>@reservation.ReserverName</td>
-                        <td>@reservation.ReserveTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                        <td>@reservation.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>@RestaurantClock.ToRestaurantTime(reservation.ReserveTime).ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>@RestaurantClock.ToRestaurantTime(reservation.CreatedAt).ToString("dd.MM.yyyy HH:mm")</td>
                         <td>
                             @if (reservation.IsActive)
                             {
@@ -69,4 +69,6 @@ else
             </tbody>
         </table>
     </div>
+
+    <partial name="_Pagination" model='new PaginationViewModel { Page = Model.Reservations.Page, TotalPages = Model.Reservations.TotalPages, TotalCount = Model.Reservations.TotalCount, Action = "Details", RouteId = Model.Id }' />
 }

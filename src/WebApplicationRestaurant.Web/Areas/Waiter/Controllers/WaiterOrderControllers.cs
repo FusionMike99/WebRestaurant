@@ -19,13 +19,12 @@ public sealed class OrderingController(
     IMenuPlanService menuPlanService,
     IOrderService orderService,
     ITableReservationService tableReservationService,
-    TimeProvider timeProvider) : Controller
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
-        var dishes = await menuPlanService.GetActiveMenuDishesAsync(today, cancellationToken);
+        var dishes = await menuPlanService.GetActiveMenuDishesAsync(clock.Today, cancellationToken);
         return View(dishes);
     }
 
@@ -45,13 +44,18 @@ public sealed class OrderingController(
             return NotFound();
         }
 
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
         return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
-    public IActionResult ChangeCart(int dishId, int newCount)
+    public async Task<IActionResult> ChangeCart(int dishId, int newCount, CancellationToken cancellationToken)
     {
-        var result = orderService.UpdateCartItemQuantity(dishId, newCount);
+        var result = await orderService.UpdateCartItemQuantityAsync(dishId, newCount, cancellationToken);
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
             TempData["ErrorMessage"] = string.Join(" ", result.Errors);
@@ -61,16 +65,16 @@ public sealed class OrderingController(
     }
 
     [HttpPost]
-    public IActionResult DeleteFromCart(int id)
+    public async Task<IActionResult> DeleteFromCart(int id, CancellationToken cancellationToken)
     {
-        orderService.RemoveFromCart(id);
+        await orderService.RemoveFromCartAsync(id, cancellationToken);
         return RedirectToAction(nameof(GoToCart));
     }
 
     [HttpPost]
-    public IActionResult ClearCart()
+    public async Task<IActionResult> ClearCart(CancellationToken cancellationToken)
     {
-        orderService.ClearCart();
+        await orderService.ClearCartAsync(cancellationToken);
         return RedirectToAction(nameof(GoToCart));
     }
 
@@ -165,6 +169,37 @@ public sealed class ChangingOrderStatusesController(IOrderService orderService) 
 
         var waiterUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
         var result = await orderService.CloseOrderForWaiterAsync(id.Value, waiterUserId, cancellationToken);
+
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (result.Status == ResultStatus.Forbidden)
+        {
+            return Forbid();
+        }
+
+        if (result.IsSuccess)
+        {
+            return RedirectToAction(nameof(Index));
+        }
+
+        ModelState.AddResultErrors(result);
+        var details = await orderService.GetOrderDetailsForWaiterAsync(id.Value, waiterUserId, cancellationToken);
+        return details.IsSuccess ? View("Details", details.Value) : NotFound();
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> CancelOrder(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var waiterUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        var result = await orderService.CancelOrderForWaiterAsync(id.Value, waiterUserId, cancellationToken);
 
         if (result.Status == ResultStatus.NotFound)
         {

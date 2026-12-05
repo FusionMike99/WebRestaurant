@@ -41,6 +41,21 @@ public class Ingredient
         Count += quantity;
         DeliveryDate = deliveryDate;
     }
+
+    public void Consume(decimal quantity)
+    {
+        if (quantity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantity), "Consumption quantity must be positive.");
+        }
+
+        if (Count < quantity)
+        {
+            throw new InvalidOperationException("Insufficient ingredient stock.");
+        }
+
+        Count -= quantity;
+    }
 }
 
 public class RecipeItem

@@ -26,13 +26,29 @@ public class Order
 
     public bool TryClose(DateTimeOffset closedAt)
     {
-        if (Status == CustomerOrderStatus.Closed || CountUnreadyItems() > 0)
+        if (Status != CustomerOrderStatus.Open || Items.Count == 0 || CountUnreadyItems() > 0)
         {
             return false;
         }
 
         Status = CustomerOrderStatus.Closed;
         FinishTime = closedAt;
+        return true;
+    }
+
+    public bool CanCancel() =>
+        Status == CustomerOrderStatus.Open
+        && Items.All(item => item.Status == DishPreparationStatus.Awaiting);
+
+    public bool TryCancel(DateTimeOffset cancelledAt)
+    {
+        if (!CanCancel())
+        {
+            return false;
+        }
+
+        Status = CustomerOrderStatus.Cancelled;
+        FinishTime = cancelledAt;
         return true;
     }
 }
@@ -59,6 +75,13 @@ public class OrderItem
         }
 
         if (!DishPreparationStatusTransitions.CanTransition(Status, nextStatus))
+        {
+            return false;
+        }
+
+        if (Status == DishPreparationStatus.Accepted
+            && !string.IsNullOrWhiteSpace(CookerUserId)
+            && !string.Equals(CookerUserId, cookerUserId, StringComparison.Ordinal))
         {
             return false;
         }

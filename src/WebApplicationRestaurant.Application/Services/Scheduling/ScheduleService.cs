@@ -23,6 +23,7 @@ public interface IScheduleService
 
 public sealed class ScheduleService(
     IApplicationDbContext context,
+    IUserManagementService userManagementService,
     ILogger<ScheduleService> logger) : IScheduleService
 {
     public async Task<PagedResult<ScheduleListItemDto>> GetPageAsync(
@@ -34,7 +35,8 @@ public sealed class ScheduleService(
         var query = context.Schedules
             .AsNoTracking()
             .OrderByDescending(s => s.WorkingDate)
-            .ThenBy(s => s.User.Surname);
+            .ThenBy(s => s.User.Surname)
+            .ThenBy(s => s.Id);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
@@ -81,23 +83,42 @@ public sealed class ScheduleService(
 
     public async Task<Result<int>> CreateAsync(ScheduleEditDto dto, CancellationToken cancellationToken = default)
     {
+        if (!dto.WorkingDate.HasValue)
+        {
+            return Result<int>.ValidationError("Дата роботи є обов'язковою.");
+        }
+
+        if (!await userManagementService.IsWaiterAsync(dto.UserId, cancellationToken))
+        {
+            return Result<int>.ValidationError("Обраний співробітник не є офіціантом або не існує.");
+        }
+
+        var workingDate = dto.WorkingDate.Value;
         var duplicateExists = await context.Schedules
             .AsNoTracking()
-            .AnyAsync(s => s.WorkingDate == dto.WorkingDate && s.UserId == dto.UserId, cancellationToken);
+            .AnyAsync(s => s.WorkingDate == workingDate && s.UserId == dto.UserId, cancellationToken);
         if (duplicateExists)
         {
             return Result<int>.ValidationError(
-                $"Для даного співробітника вже існує графік на {dto.WorkingDate:dd.MM.yyyy}.");
+                $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
         }
 
         var schedule = new Schedule
         {
-            WorkingDate = dto.WorkingDate,
+            WorkingDate = workingDate,
             UserId = dto.UserId
         };
 
         context.Schedules.Add(schedule);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result<int>.ValidationError(
+                $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Schedule), schedule.Id, "created");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -109,24 +130,43 @@ public sealed class ScheduleService(
 
     public async Task<Result> UpdateAsync(ScheduleEditDto dto, CancellationToken cancellationToken = default)
     {
+        if (!dto.WorkingDate.HasValue)
+        {
+            return Result.ValidationError("Дата роботи є обов'язковою.");
+        }
+
         var schedule = await context.Schedules.FirstOrDefaultAsync(s => s.Id == dto.Id, cancellationToken);
         if (schedule is null)
         {
             return Result.NotFound();
         }
 
+        if (!await userManagementService.IsWaiterAsync(dto.UserId, cancellationToken))
+        {
+            return Result.ValidationError("Обраний співробітник не є офіціантом або не існує.");
+        }
+
+        var workingDate = dto.WorkingDate.Value;
         var duplicateExists = await context.Schedules
             .AsNoTracking()
-            .AnyAsync(s => s.Id != dto.Id && s.WorkingDate == dto.WorkingDate && s.UserId == dto.UserId, cancellationToken);
+            .AnyAsync(s => s.Id != dto.Id && s.WorkingDate == workingDate && s.UserId == dto.UserId, cancellationToken);
         if (duplicateExists)
         {
             return Result.ValidationError(
-                $"Для даного співробітника вже існує графік на {dto.WorkingDate:dd.MM.yyyy}.");
+                $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
         }
 
-        schedule.WorkingDate = dto.WorkingDate;
+        schedule.WorkingDate = workingDate;
         schedule.UserId = dto.UserId;
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            return Result.ValidationError(
+                $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Schedule), schedule.Id, "updated");
         RestaurantTelemetry.CatalogEvents.Add(1,

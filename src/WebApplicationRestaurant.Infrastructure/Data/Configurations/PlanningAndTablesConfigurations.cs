@@ -29,7 +29,9 @@ public sealed class PlaceConfiguration : IEntityTypeConfiguration<Place>
         entity.Property(e => e.IsArchived)
             .HasDefaultValue(false);
 
-        entity.HasIndex(e => e.Number).IsUnique();
+        entity.HasIndex(e => e.Number)
+            .IsUnique()
+            .HasFilter("is_archived = false");
     }
 }
 
@@ -37,7 +39,8 @@ public sealed class ReservationConfiguration : IEntityTypeConfiguration<Reservat
 {
     public void Configure(EntityTypeBuilder<Reservation> entity)
     {
-        entity.ToTable("reservations");
+        entity.ToTable("reservations", t =>
+            t.HasCheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time"));
 
         entity.Property(e => e.ReserverName)
             .IsRequired()
@@ -47,6 +50,7 @@ public sealed class ReservationConfiguration : IEntityTypeConfiguration<Reservat
             .HasDefaultValue(true);
 
         entity.HasIndex(e => new { e.PlaceId, e.IsActive, e.ReserveTime });
+        entity.HasIndex(e => new { e.PlaceId, e.IsActive, e.ReserveEndTime });
 
         entity.HasOne(r => r.Place)
             .WithMany(p => p.Reservations)

@@ -12,78 +12,26 @@ namespace WebApplicationRestaurant.Web.Areas.Waiter.Controllers;
 [Authorize(Policy = AppPolicies.Waiter)]
 public sealed class BookingTablesController(
     ITableReservationService tableReservationService,
-    TimeProvider timeProvider) : Controller
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
         View(await tableReservationService.GetPlacesPageAsync(page, PaginationHelper.DefaultPageSize, cancellationToken));
 
     [HttpGet]
-    public async Task<IActionResult> Details(int? id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Details(int? id, int page = 1, CancellationToken cancellationToken = default)
     {
         if (id is null)
         {
             return NotFound();
         }
 
-        var place = await tableReservationService.GetPlaceDetailsAsync(id.Value, cancellationToken);
+        var place = await tableReservationService.GetPlaceDetailsAsync(
+            id.Value,
+            page,
+            PaginationHelper.DefaultPageSize,
+            cancellationToken);
         return place is null ? NotFound() : View(place);
-    }
-
-    [HttpGet]
-    public IActionResult Create() => View(new PlaceEditDto());
-
-    [HttpPost]
-    public async Task<IActionResult> Create(PlaceEditDto model, CancellationToken cancellationToken)
-    {
-        if (!ModelState.IsValid)
-        {
-            return View(model);
-        }
-
-        var result = await tableReservationService.CreatePlaceAsync(model, cancellationToken);
-        if (result.IsSuccess)
-        {
-            return RedirectToAction(nameof(Index));
-        }
-
-        ModelState.AddResultErrors(result);
-        return View(model);
-    }
-
-    [HttpGet]
-    public async Task<IActionResult> Edit(int? id, CancellationToken cancellationToken)
-    {
-        if (id is null)
-        {
-            return NotFound();
-        }
-
-        var model = await tableReservationService.GetPlaceForEditAsync(id.Value, cancellationToken);
-        return model is null ? NotFound() : View(model);
-    }
-
-    [HttpPost]
-    public async Task<IActionResult> Edit(PlaceEditDto model, CancellationToken cancellationToken)
-    {
-        if (!ModelState.IsValid)
-        {
-            return View(model);
-        }
-
-        var result = await tableReservationService.UpdatePlaceAsync(model, cancellationToken);
-        if (result.Status == ResultStatus.NotFound)
-        {
-            return NotFound();
-        }
-
-        if (result.IsSuccess)
-        {
-            return RedirectToAction(nameof(Index));
-        }
-
-        ModelState.AddResultErrors(result);
-        return View(model);
     }
 
     [HttpGet]
@@ -100,9 +48,9 @@ public sealed class BookingTablesController(
             return NotFound();
         }
 
-        var localNow = timeProvider.GetLocalNow();
-        var defaultTime = new DateTimeOffset(
-            localNow.Year, localNow.Month, localNow.Day, localNow.Hour, localNow.Minute, 0, localNow.Offset)
+        var localNow = clock.LocalNow.DateTime;
+        var defaultTime = new DateTime(
+            localNow.Year, localNow.Month, localNow.Day, localNow.Hour, localNow.Minute, 0, DateTimeKind.Unspecified)
             .AddHours(1);
 
         return View(new CreateReservationDto
@@ -151,24 +99,5 @@ public sealed class BookingTablesController(
         }
 
         return RedirectToAction(nameof(Details), new { id = placeId });
-    }
-
-    [HttpGet]
-    public async Task<IActionResult> Delete(int? id, CancellationToken cancellationToken)
-    {
-        if (id is null)
-        {
-            return NotFound();
-        }
-
-        var place = await tableReservationService.GetPlaceDetailsAsync(id.Value, cancellationToken);
-        return place is null ? NotFound() : View(place);
-    }
-
-    [HttpPost, ActionName("Delete")]
-    public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
-    {
-        await tableReservationService.ArchiveOrDeletePlaceAsync(id, cancellationToken);
-        return RedirectToAction(nameof(Index));
     }
 }

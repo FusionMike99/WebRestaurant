@@ -6,11 +6,11 @@ namespace WebApplicationRestaurant.Application.Services.Ordering;
 
 public interface ICartService
 {
-    IReadOnlyList<CartEntryDto> GetItems(string cartKey);
-    Result AddOrIncrement(string cartKey, int itemId, decimal step = 1m);
-    Result UpdateQuantity(string cartKey, int itemId, decimal newQuantity);
-    void Remove(string cartKey, int itemId);
-    void Clear(string cartKey);
+    Task<IReadOnlyList<CartEntryDto>> GetItemsAsync(string cartKey, CancellationToken cancellationToken = default);
+    Task<Result> AddOrIncrementAsync(string cartKey, int itemId, decimal step = 1m, CancellationToken cancellationToken = default);
+    Task<Result> UpdateQuantityAsync(string cartKey, int itemId, decimal newQuantity, CancellationToken cancellationToken = default);
+    Task RemoveAsync(string cartKey, int itemId, CancellationToken cancellationToken = default);
+    Task ClearAsync(string cartKey, CancellationToken cancellationToken = default);
 }
 
 public sealed class CartService(ISessionCartStore cartStore) : ICartService
@@ -18,16 +18,21 @@ public sealed class CartService(ISessionCartStore cartStore) : ICartService
     public const string CustomerOrderCartKey = "shoppingCart";
     public const string IngredientOrderCartKey = "ingredientsCart";
 
-    public IReadOnlyList<CartEntryDto> GetItems(string cartKey) => cartStore.GetEntries(cartKey);
+    public async Task<IReadOnlyList<CartEntryDto>> GetItemsAsync(string cartKey, CancellationToken cancellationToken = default) =>
+        await cartStore.GetEntriesAsync(cartKey, cancellationToken);
 
-    public Result AddOrIncrement(string cartKey, int itemId, decimal step = 1m)
+    public async Task<Result> AddOrIncrementAsync(
+        string cartKey,
+        int itemId,
+        decimal step = 1m,
+        CancellationToken cancellationToken = default)
     {
         if (itemId <= 0 || step <= 0)
         {
             return Result.ValidationError("Некоректні параметри позиції кошика.");
         }
 
-        var entries = cartStore.GetEntries(cartKey);
+        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
         var index = entries.FindIndex(e => e.ItemId == itemId);
         if (index >= 0)
         {
@@ -38,18 +43,22 @@ public sealed class CartService(ISessionCartStore cartStore) : ICartService
             entries.Add(new CartEntryDto(itemId, step));
         }
 
-        cartStore.SaveEntries(cartKey, entries);
+        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
         return Result.Ok();
     }
 
-    public Result UpdateQuantity(string cartKey, int itemId, decimal newQuantity)
+    public async Task<Result> UpdateQuantityAsync(
+        string cartKey,
+        int itemId,
+        decimal newQuantity,
+        CancellationToken cancellationToken = default)
     {
         if (newQuantity <= 0)
         {
             return Result.ValidationError("Кількість має бути більшою за 0.");
         }
 
-        var entries = cartStore.GetEntries(cartKey);
+        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
         var index = entries.FindIndex(e => e.ItemId == itemId);
         if (index < 0)
         {
@@ -57,16 +66,17 @@ public sealed class CartService(ISessionCartStore cartStore) : ICartService
         }
 
         entries[index] = entries[index] with { Quantity = newQuantity };
-        cartStore.SaveEntries(cartKey, entries);
+        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
         return Result.Ok();
     }
 
-    public void Remove(string cartKey, int itemId)
+    public async Task RemoveAsync(string cartKey, int itemId, CancellationToken cancellationToken = default)
     {
-        var entries = cartStore.GetEntries(cartKey);
+        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
         entries.RemoveAll(e => e.ItemId == itemId);
-        cartStore.SaveEntries(cartKey, entries);
+        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
     }
 
-    public void Clear(string cartKey) => cartStore.Clear(cartKey);
+    public Task ClearAsync(string cartKey, CancellationToken cancellationToken = default) =>
+        cartStore.ClearAsync(cartKey, cancellationToken);
 }

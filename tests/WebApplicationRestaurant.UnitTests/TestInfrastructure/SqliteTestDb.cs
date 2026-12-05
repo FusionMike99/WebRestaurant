@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using WebApplicationRestaurant.Application.Abstractions;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Infrastructure.Data;
 
@@ -79,15 +80,46 @@ public sealed class FakeTimeProvider(DateTimeOffset utcNow) : TimeProvider
     public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
 }
 
+public sealed class FakeRestaurantClock : IRestaurantClock
+{
+    private readonly FakeTimeProvider _timeProvider;
+    private readonly RestaurantClock _inner;
+
+    public FakeRestaurantClock(DateTimeOffset utcNow, string? timeZoneId = "UTC")
+    {
+        _timeProvider = new FakeTimeProvider(utcNow);
+        _inner = new RestaurantClock(_timeProvider, timeZoneId ?? "UTC");
+    }
+
+    public DateTimeOffset UtcNow => _inner.UtcNow;
+    public DateTimeOffset LocalNow => _inner.LocalNow;
+    public DateOnly Today => _inner.Today;
+    public TimeZoneInfo TimeZone => _inner.TimeZone;
+
+    public DateTimeOffset ToRestaurantTime(DateTimeOffset utcTime) => _inner.ToRestaurantTime(utcTime);
+    public DateTimeOffset ToUtc(DateTime localTime) => _inner.ToUtc(localTime);
+    public void Advance(TimeSpan delta) => _timeProvider.Advance(delta);
+}
+
 public sealed class InMemoryCartStore : ISessionCartStore
 {
     private readonly Dictionary<string, List<CartEntryDto>> _store = new(StringComparer.Ordinal);
 
-    public List<CartEntryDto> GetEntries(string cartKey) =>
-        _store.TryGetValue(cartKey, out var entries) ? [.. entries] : [];
+    public Task<List<CartEntryDto>> GetEntriesAsync(string cartKey, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_store.TryGetValue(cartKey, out var entries) ? [.. entries] : new List<CartEntryDto>());
 
-    public void SaveEntries(string cartKey, IReadOnlyCollection<CartEntryDto> entries) =>
+    public Task SaveEntriesAsync(
+        string cartKey,
+        IReadOnlyCollection<CartEntryDto> entries,
+        CancellationToken cancellationToken = default)
+    {
         _store[cartKey] = [.. entries];
+        return Task.CompletedTask;
+    }
 
-    public void Clear(string cartKey) => _store.Remove(cartKey);
+    public Task ClearAsync(string cartKey, CancellationToken cancellationToken = default)
+    {
+        _store.Remove(cartKey);
+        return Task.CompletedTask;
+    }
 }

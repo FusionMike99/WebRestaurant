@@ -15,11 +15,25 @@ namespace WebApplicationRestaurant.Web.Areas.Cooker.Controllers;
 
 [Area("Cooker")]
 [Authorize(Policy = AppPolicies.Cooker)]
-public sealed class ChangingDishStatusesController(IKitchenService kitchenService) : Controller
+public sealed class ChangingDishStatusesController(
+    IKitchenService kitchenService,
+    IDishService dishService) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
         View(await kitchenService.GetPendingDishesAsync(page, PaginationHelper.DefaultPageSize, cancellationToken));
+
+    [HttpGet]
+    public async Task<IActionResult> Recipe(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var dish = await dishService.GetDetailsAsync(id.Value, cancellationToken);
+        return dish is null ? NotFound() : View(dish);
+    }
 
     [HttpPost]
     public async Task<IActionResult> ChangeStatus(
@@ -38,6 +52,12 @@ public sealed class ChangingDishStatusesController(IKitchenService kitchenServic
 
         if (result.Status == ResultStatus.Forbidden)
         {
+            if (result.Errors.Count > 0)
+            {
+                TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+                return RedirectToAction(nameof(Index));
+            }
+
             return Forbid();
         }
 
@@ -55,7 +75,7 @@ public sealed class ChangingDishStatusesController(IKitchenService kitchenServic
 public sealed class OrderingIngredientsController(
     IIngredientService ingredientService,
     IIngredientOrderService ingredientOrderService,
-    TimeProvider timeProvider) : Controller
+    IRestaurantClock clock) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default) =>
@@ -73,9 +93,9 @@ public sealed class OrderingIngredientsController(
     }
 
     [HttpPost]
-    public IActionResult ChangeCart(int ingredientId, decimal newCount)
+    public async Task<IActionResult> ChangeCart(int ingredientId, decimal newCount, CancellationToken cancellationToken)
     {
-        var result = ingredientOrderService.UpdateCartItemQuantity(ingredientId, newCount);
+        var result = await ingredientOrderService.UpdateCartItemQuantityAsync(ingredientId, newCount, cancellationToken);
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
             TempData["ErrorMessage"] = string.Join(" ", result.Errors);
@@ -85,16 +105,16 @@ public sealed class OrderingIngredientsController(
     }
 
     [HttpPost]
-    public IActionResult DeleteFromCart(int id)
+    public async Task<IActionResult> DeleteFromCart(int id, CancellationToken cancellationToken)
     {
-        ingredientOrderService.RemoveFromCart(id);
+        await ingredientOrderService.RemoveFromCartAsync(id, cancellationToken);
         return RedirectToAction(nameof(GoToCart));
     }
 
     [HttpPost]
-    public IActionResult ClearCart()
+    public async Task<IActionResult> ClearCart(CancellationToken cancellationToken)
     {
-        ingredientOrderService.ClearCart();
+        await ingredientOrderService.ClearCartAsync(cancellationToken);
         return RedirectToAction(nameof(GoToCart));
     }
 
@@ -110,7 +130,7 @@ public sealed class OrderingIngredientsController(
 
         return View("Order", new IngredientOrderCheckoutViewModel
         {
-            OrderDate = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime),
+            OrderDate = clock.Today,
             CartItems = items
         });
     }

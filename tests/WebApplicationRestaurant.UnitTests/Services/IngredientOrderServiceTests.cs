@@ -18,14 +18,14 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         IngredientUnit Unit,
         Ingredient Ingredient,
         User Cooker,
-        FakeTimeProvider Clock,
+        FakeRestaurantClock Clock,
         InMemoryCartStore CartStore,
         CartService CartService,
         IngredientOrderService Service);
 
     private async Task<ProcurementFixture> CreateFixtureAsync()
     {
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 15, 0, 0, TimeSpan.Zero));
+        var clock = new FakeRestaurantClock(new DateTimeOffset(2026, 11, 30, 15, 0, 0, TimeSpan.Zero));
         var cartStore = new InMemoryCartStore();
         var cartService = new CartService(cartStore);
         var service = new IngredientOrderService(db.Context, cartService, clock, NullLogger<IngredientOrderService>.Instance);
@@ -51,7 +51,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
     private static async Task<int> CreatePotatoOrderAsync(ProcurementFixture fixture, DateOnly? orderDate = null)
     {
         var added = await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
-        var updated = fixture.Service.UpdateCartItemQuantity(fixture.Ingredient.Id, 4.5m);
+        var updated = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, 4.5m);
         await Assert.That(added.IsSuccess).IsTrue();
         await Assert.That(updated.IsSuccess).IsTrue();
 
@@ -92,7 +92,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         db.Context.AddRange(archived, zeroQtyIngredient);
         await db.Context.SaveChangesAsync();
 
-        fixture.CartStore.SaveEntries(CartService.IngredientOrderCartKey,
+        await fixture.CartStore.SaveEntriesAsync(CartService.IngredientOrderCartKey,
         [
             new CartEntryDto(fixture.Ingredient.Id, 2.75m),
             new CartEntryDto(archived.Id, 3m),
@@ -134,7 +134,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         {
             await Assert.That(missing.Status).IsEqualTo(ResultStatus.NotFound);
             await Assert.That(archivedResult.Status).IsEqualTo(ResultStatus.NotFound);
-            await Assert.That(fixture.CartService.GetItems(CartService.IngredientOrderCartKey)).IsEmpty();
+            await Assert.That(await fixture.CartService.GetItemsAsync(CartService.IngredientOrderCartKey)).IsEmpty();
         }
     }
 
@@ -146,7 +146,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         var fixture = await CreateFixtureAsync();
         await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
 
-        var result = fixture.Service.UpdateCartItemQuantity(fixture.Ingredient.Id, (decimal)invalidQty);
+        var result = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, (decimal)invalidQty);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
     }
@@ -156,7 +156,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
     {
         var fixture = await CreateFixtureAsync();
 
-        var result = fixture.Service.UpdateCartItemQuantity(fixture.Ingredient.Id, 2m);
+        var result = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, 2m);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.NotFound);
     }
@@ -178,12 +178,12 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
         await fixture.Service.AddIngredientToCartAsync(secondIngredient.Id);
 
-        fixture.Service.RemoveFromCart(fixture.Ingredient.Id);
-        var afterRemove = await Assert.That(fixture.CartService.GetItems(CartService.IngredientOrderCartKey)).HasSingleItem();
+        await fixture.Service.RemoveFromCartAsync(fixture.Ingredient.Id);
+        var afterRemove = await Assert.That(await fixture.CartService.GetItemsAsync(CartService.IngredientOrderCartKey)).HasSingleItem();
         await Assert.That(afterRemove.ItemId).IsEqualTo(secondIngredient.Id);
 
-        fixture.Service.ClearCart();
-        await Assert.That(fixture.CartService.GetItems(CartService.IngredientOrderCartKey)).IsEmpty();
+        await fixture.Service.ClearCartAsync();
+        await Assert.That(await fixture.CartService.GetItemsAsync(CartService.IngredientOrderCartKey)).IsEmpty();
     }
 
     [Test]
@@ -213,7 +213,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
     public async Task CreateOrderAsync_RejectsNonPositiveCartQuantity()
     {
         var fixture = await CreateFixtureAsync();
-        fixture.CartStore.SaveEntries(CartService.IngredientOrderCartKey, [new CartEntryDto(fixture.Ingredient.Id, 0m)]);
+        await fixture.CartStore.SaveEntriesAsync(CartService.IngredientOrderCartKey, [new CartEntryDto(fixture.Ingredient.Id, 0m)]);
 
         var result = await fixture.Service.CreateOrderAsync(new DateOnly(2026, 12, 1), fixture.Cooker.Id);
 
@@ -243,7 +243,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
         using (Assert.Multiple())
         {
             await Assert.That(orderId).IsGreaterThan(0);
-            await Assert.That(fixture.CartService.GetItems(CartService.IngredientOrderCartKey)).IsEmpty();
+            await Assert.That(await fixture.CartService.GetItemsAsync(CartService.IngredientOrderCartKey)).IsEmpty();
         }
     }
 
@@ -292,7 +292,7 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
 
         await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
         await fixture.Service.AddIngredientToCartAsync(flour.Id);
-        fixture.Service.UpdateCartItemQuantity(flour.Id, 2.5m);
+        await fixture.Service.UpdateCartItemQuantityAsync(flour.Id, 2.5m);
         var created = await fixture.Service.CreateOrderAsync(new DateOnly(2026, 12, 4), fixture.Cooker.Id);
         await Assert.That(created.IsSuccess).IsTrue();
 

@@ -69,6 +69,7 @@ public sealed class IdentityTestFixture : IAsyncDisposable
             Context,
             userManagerOverride ?? UserManager,
             roleManagerOverride ?? RoleManager,
+            TimeProvider.System,
             NullLogger<UserManagementService>.Instance);
 
     public async ValueTask DisposeAsync()

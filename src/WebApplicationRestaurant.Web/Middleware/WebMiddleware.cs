@@ -78,14 +78,23 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
 {
     public Task InvokeAsync(HttpContext httpContext)
     {
-        var headers = httpContext.Response.Headers;
+        httpContext.Response.OnStarting(() =>
+        {
+            ApplyHeaders(httpContext.Response.Headers);
+            return Task.CompletedTask;
+        });
+
+        ApplyHeaders(httpContext.Response.Headers);
+        return next(httpContext);
+    }
+
+    private static void ApplyHeaders(IHeaderDictionary headers)
+    {
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "DENY";
         headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
         headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
         headers["Content-Security-Policy"] =
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-
-        return next(httpContext);
     }
 }

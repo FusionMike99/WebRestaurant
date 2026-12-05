@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WebApplicationRestaurant.Application.Abstractions;
@@ -75,7 +76,25 @@ public sealed class UsersController(IUserManagementService userManagementService
     [HttpPost]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var result = await userManagementService.DeleteUserAsync(id, cancellationToken);
+        var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await userManagementService.DeleteUserAsync(id, actorUserId, cancellationToken);
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Unlock(string id, CancellationToken cancellationToken)
+    {
+        var result = await userManagementService.UnlockUserAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
             TempData["ErrorMessage"] = string.Join(" ", result.Errors);
@@ -185,7 +204,8 @@ public sealed class RolesController(IUserManagementService userManagementService
     [HttpPost]
     public async Task<IActionResult> Edit(string userId, List<string>? selectedRoles, CancellationToken cancellationToken)
     {
-        var result = await userManagementService.UpdateUserRolesAsync(userId, selectedRoles ?? [], cancellationToken);
+        var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await userManagementService.UpdateUserRolesAsync(userId, selectedRoles ?? [], actorUserId, cancellationToken);
         if (result.Status == ResultStatus.NotFound)
         {
             return NotFound();

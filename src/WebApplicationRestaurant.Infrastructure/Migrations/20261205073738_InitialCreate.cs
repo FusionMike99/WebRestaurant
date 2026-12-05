@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace WebApplicationRestaurant.Infrastructure.Migrations;
 
 /// <inheritdoc />
-public partial class _20261130192434_InitialCreate : Migration
+public partial class _20261205073738_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -65,6 +65,20 @@ public partial class _20261130192434_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("pk_categories", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "data_protection_keys",
+            columns: table => new
+            {
+                id = table.Column<int>(type: "integer", nullable: false)
+                    .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                friendly_name = table.Column<string>(type: "text", nullable: true),
+                xml = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("pk_data_protection_keys", x => x.id);
             });
 
         migrationBuilder.CreateTable(
@@ -373,6 +387,7 @@ public partial class _20261130192434_InitialCreate : Migration
                 place_id = table.Column<int>(type: "integer", nullable: false),
                 reserver_name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
                 reserve_time = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                reserve_end_time = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 is_active = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
                 created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
@@ -380,6 +395,7 @@ public partial class _20261130192434_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("pk_reservations", x => x.id);
+                table.CheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time");
                 table.ForeignKey(
                     name: "fk_reservations_places_place_id",
                     column: x => x.place_id,
@@ -566,13 +582,15 @@ public partial class _20261130192434_InitialCreate : Migration
             name: "ix_categories_name",
             table: "categories",
             column: "name",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_dish_units_name",
             table: "dish_units",
             column: "name",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_dishes_category_id",
@@ -588,13 +606,15 @@ public partial class _20261130192434_InitialCreate : Migration
             name: "ix_dishes_name",
             table: "dishes",
             column: "name",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_ingredient_units_name",
             table: "ingredient_units",
             column: "name",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_ingredients_ingredient_unit_id",
@@ -605,7 +625,8 @@ public partial class _20261130192434_InitialCreate : Migration
             name: "ix_ingredients_name",
             table: "ingredients",
             column: "name",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_menu_plan_items_menu_plans_id",
@@ -648,19 +669,21 @@ public partial class _20261130192434_InitialCreate : Migration
             column: "dish_id");
 
         migrationBuilder.CreateIndex(
-            name: "ix_order_items_status",
+            name: "ix_order_items_pending_order_id_dish_id",
             table: "order_items",
-            column: "status");
+            columns: new[] { "order_id", "dish_id" },
+            filter: "status <> 3");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_orders_open_create_time_id",
+            table: "orders",
+            columns: new[] { "create_time", "id" },
+            filter: "status = 1");
 
         migrationBuilder.CreateIndex(
             name: "ix_orders_place_id",
             table: "orders",
             column: "place_id");
-
-        migrationBuilder.CreateIndex(
-            name: "ix_orders_status",
-            table: "orders",
-            column: "status");
 
         migrationBuilder.CreateIndex(
             name: "ix_orders_user_id_create_time",
@@ -671,12 +694,18 @@ public partial class _20261130192434_InitialCreate : Migration
             name: "ix_places_number",
             table: "places",
             column: "number",
-            unique: true);
+            unique: true,
+            filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_recipe_items_ingredient_id",
             table: "recipe_items",
             column: "ingredient_id");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_reservations_place_id_is_active_reserve_end_time",
+            table: "reservations",
+            columns: new[] { "place_id", "is_active", "reserve_end_time" });
 
         migrationBuilder.CreateIndex(
             name: "ix_reservations_place_id_is_active_reserve_time",
@@ -694,11 +723,41 @@ public partial class _20261130192434_InitialCreate : Migration
             columns: new[] { "user_id", "working_date" },
             unique: true);
 
+        migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS btree_gist;");
+
         migrationBuilder.Sql(
             """
             ALTER TABLE menu_plans
             ADD CONSTRAINT ex_menu_plans_no_overlap
             EXCLUDE USING gist (daterange(plan_start_date, plan_end_date, '[]') WITH &&);
+            """);
+
+        migrationBuilder.Sql(
+            """
+            ALTER TABLE reservations
+            ADD CONSTRAINT ex_reservations_no_overlap
+            EXCLUDE USING gist (
+                place_id WITH =,
+                tstzrange(reserve_time, reserve_end_time, '[]') WITH &&
+            ) WHERE (is_active = true);
+            """);
+
+        migrationBuilder.Sql(
+            """
+            CREATE UNIQUE INDEX ix_categories_lower_name_active
+            ON categories (lower(name)) WHERE is_archived = false;
+
+            CREATE UNIQUE INDEX ix_dish_units_lower_name_active
+            ON dish_units (lower(name)) WHERE is_archived = false;
+
+            CREATE UNIQUE INDEX ix_ingredient_units_lower_name_active
+            ON ingredient_units (lower(name)) WHERE is_archived = false;
+
+            CREATE UNIQUE INDEX ix_dishes_lower_name_active
+            ON dishes (lower(name)) WHERE is_archived = false;
+
+            CREATE UNIQUE INDEX ix_ingredients_lower_name_active
+            ON ingredients (lower(name)) WHERE is_archived = false;
             """);
     }
 
@@ -719,6 +778,9 @@ public partial class _20261130192434_InitialCreate : Migration
 
         migrationBuilder.DropTable(
             name: "asp_net_user_tokens");
+
+        migrationBuilder.DropTable(
+            name: "data_protection_keys");
 
         migrationBuilder.DropTable(
             name: "menu_plan_items");

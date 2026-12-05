@@ -1,41 +1,94 @@
+using System.Security.Claims;
 using System.Text.Json;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.DTOs;
+using WebApplicationRestaurant.Application.Observability;
 
 namespace WebApplicationRestaurant.Web.Session;
 
-public sealed class SessionCartStore(IHttpContextAccessor httpContextAccessor) : ISessionCartStore
+public sealed class SessionCartStore(
+    IHttpContextAccessor httpContextAccessor,
+    ILogger<SessionCartStore> logger) : ISessionCartStore
 {
-    public List<CartEntryDto> GetEntries(string cartKey)
+    public async Task<List<CartEntryDto>> GetEntriesAsync(string cartKey, CancellationToken cancellationToken = default)
     {
-        var session = httpContextAccessor.HttpContext?.Session;
-        if (session is null)
+        var (session, scopedKey) = ResolveSessionAndKey(cartKey);
+        if (session is null || scopedKey is null)
         {
             return [];
         }
 
-        var json = session.GetString(cartKey);
+        await session.LoadAsync(cancellationToken);
+
+        var json = session.GetString(scopedKey);
         if (string.IsNullOrWhiteSpace(json))
         {
             return [];
         }
 
-        return JsonSerializer.Deserialize<List<CartEntryDto>>(json) ?? [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<CartEntryDto>>(json) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            logger.SessionCartCorrupted(cartKey, ex);
+            session.Remove(scopedKey);
+            return [];
+        }
     }
 
-    public void SaveEntries(string cartKey, IReadOnlyCollection<CartEntryDto> entries)
+    public async Task SaveEntriesAsync(
+        string cartKey,
+        IReadOnlyCollection<CartEntryDto> entries,
+        CancellationToken cancellationToken = default)
     {
-        var session = httpContextAccessor.HttpContext?.Session;
-        if (session is null)
+        var (session, scopedKey) = ResolveSessionAndKey(cartKey);
+        if (session is null || scopedKey is null)
         {
             return;
         }
 
-        session.SetString(cartKey, JsonSerializer.Serialize(entries));
+        await session.LoadAsync(cancellationToken);
+        session.SetString(scopedKey, JsonSerializer.Serialize(entries));
     }
 
-    public void Clear(string cartKey)
+    public async Task ClearAsync(string cartKey, CancellationToken cancellationToken = default)
     {
-        httpContextAccessor.HttpContext?.Session.Remove(cartKey);
+        var (session, scopedKey) = ResolveSessionAndKey(cartKey);
+        if (session is null || scopedKey is null)
+        {
+            return;
+        }
+
+        await session.LoadAsync(cancellationToken);
+        session.Remove(scopedKey);
+    }
+
+    private (ISession? Session, string? ScopedKey) ResolveSessionAndKey(string cartKey)
+    {
+        var httpContext = httpContextAccessor.HttpContext;
+        if (httpContext is null)
+        {
+            return (null, null);
+        }
+
+        var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return (null, null);
+        }
+
+        ISession? session;
+        try
+        {
+            session = httpContext.Session;
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, null);
+        }
+
+        return (session, $"{userId}:{cartKey}");
     }
 }
