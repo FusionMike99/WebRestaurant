@@ -10,7 +10,13 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
     public void Configure(EntityTypeBuilder<Order> entity)
     {
         entity.ToTable(t =>
-            t.HasCheckConstraint("ck_orders_amount_non_negative", "amount >= 0"));
+        {
+            t.HasCheckConstraint("ck_orders_amount_non_negative", "amount >= 0");
+            t.HasCheckConstraint("ck_orders_status_valid", "status IN (1, 2, 3)");
+            t.HasCheckConstraint(
+                "ck_orders_finish_time_status",
+                "(status = 1 AND finish_time IS NULL) OR (status IN (2, 3) AND finish_time IS NOT NULL)");
+        });
 
         entity.Property(e => e.Amount)
             .HasPrecision(18, 2)
@@ -27,6 +33,9 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         entity.HasIndex(e => new { e.CreateTime, e.Id })
             .HasDatabaseName("ix_orders_open_create_time_id")
             .HasFilter("status = 1");
+        entity.HasIndex(e => e.IdempotencyKey)
+            .IsUnique()
+            .HasFilter("idempotency_key IS NOT NULL");
 
         entity.HasOne(o => o.Place)
             .WithMany(p => p.Orders)
@@ -48,6 +57,7 @@ public sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
         {
             t.HasCheckConstraint("ck_order_items_count_positive", "count > 0");
             t.HasCheckConstraint("ck_order_items_unit_price_non_negative", "unit_price >= 0");
+            t.HasCheckConstraint("ck_order_items_status_valid", "status IN (1, 2, 3)");
         });
 
         entity.HasKey(oi => new { oi.OrderId, oi.DishId });
@@ -87,7 +97,8 @@ public sealed class OrderIngredientsConfiguration : IEntityTypeConfiguration<Ord
 {
     public void Configure(EntityTypeBuilder<OrderIngredients> entity)
     {
-        entity.ToTable("order_ingredients");
+        entity.ToTable("order_ingredients", t =>
+            t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)"));
 
         entity.Property(e => e.Status)
             .HasConversion<int>()
@@ -96,8 +107,10 @@ public sealed class OrderIngredientsConfiguration : IEntityTypeConfiguration<Ord
         entity.Property(e => e.UserId)
             .IsRequired();
 
-        entity.HasIndex(e => e.Status);
         entity.HasIndex(e => e.CreateDate);
+        entity.HasIndex(e => e.IdempotencyKey)
+            .IsUnique()
+            .HasFilter("idempotency_key IS NOT NULL");
 
         entity.HasOne(o => o.User)
             .WithMany(u => u.OrderIngredients)

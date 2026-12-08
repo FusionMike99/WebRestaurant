@@ -462,4 +462,56 @@ public sealed class OrderServiceTests(SqliteTestDb db)
             await Assert.That(cancelledDetails.Value!.Status).IsEqualTo(CustomerOrderStatus.Cancelled);
         }
     }
+
+    [Test]
+    public async Task CreateOrderAsync_WithIdempotencyKey_ReturnsExistingOrderWithoutDuplicating()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        var key = Guid.NewGuid();
+
+        var first = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id, key);
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        var duplicate = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id, key);
+
+        var count = db.Context.Orders.Count(o => o.IdempotencyKey == key);
+        using (Assert.Multiple())
+        {
+            await Assert.That(first.IsSuccess).IsTrue();
+            await Assert.That(duplicate.IsSuccess).IsTrue();
+            await Assert.That(duplicate.Value).IsEqualTo(first.Value);
+            await Assert.That(count).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task UpdateCartItemQuantityAsync_RejectsOverMaxDishQuantity()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+
+        var tooMany = await fixture.OrderService.UpdateCartItemQuantityAsync(fixture.Dish.Id, 1001);
+
+        await Assert.That(tooMany.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task CancelOrderForWaiterAsync_RejectsOrderWithNoItems()
+    {
+        var fixture = await CreateFixtureAsync();
+        var emptyOrder = new Order
+        {
+            CreateTime = fixture.Clock.UtcNow,
+            PlaceId = fixture.Place.Id,
+            UserId = fixture.WaiterA.Id,
+            Amount = 0m,
+            Status = CustomerOrderStatus.Open
+        };
+        db.Context.Orders.Add(emptyOrder);
+        await db.Context.SaveChangesAsync();
+
+        var result = await fixture.OrderService.CancelOrderForWaiterAsync(emptyOrder.Id, fixture.WaiterA.Id);
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
 }

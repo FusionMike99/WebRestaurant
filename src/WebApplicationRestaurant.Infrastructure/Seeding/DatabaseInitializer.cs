@@ -28,7 +28,8 @@ public sealed class DatabaseInitializer(
         if (isNpgsql)
         {
             await context.Database.OpenConnectionAsync(cancellationToken);
-            await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_lock({AdvisoryLockId});", cancellationToken);
+            await context.Database.ExecuteSqlAsync($"SET lock_timeout = '30s';", cancellationToken);
+            await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({AdvisoryLockId});", cancellationToken);
             lockAcquired = true;
         }
 
@@ -42,8 +43,8 @@ public sealed class DatabaseInitializer(
             await SeedReferenceDataAsync(cancellationToken);
             await SeedRolesAsync();
 
-            var seedDemoUsers = environment.IsDevelopment()
-                || configuration.GetValue("Seeding:SeedDemoUsers", false);
+            var seedDemoUsers = configuration.GetValue<bool?>("Seeding:SeedDemoUsers")
+                ?? environment.IsDevelopment();
 
             if (seedDemoUsers)
             {
@@ -62,7 +63,7 @@ public sealed class DatabaseInitializer(
             {
                 try
                 {
-                    await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({AdvisoryLockId});", CancellationToken.None);
+                    await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({AdvisoryLockId});", CancellationToken.None);
                 }
                 finally
                 {
@@ -144,6 +145,12 @@ public sealed class DatabaseInitializer(
         var email = configuration["BootstrapAdmin:Email"];
 
         if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(password))
+        {
+            return;
+        }
+
+        var adminRole = await roleManager.FindByNameAsync(AppRoles.AdminIS);
+        if (adminRole is not null && await context.UserRoles.AsNoTracking().AnyAsync(ur => ur.RoleId == adminRole.Id))
         {
             return;
         }

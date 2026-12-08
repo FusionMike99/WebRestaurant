@@ -1,6 +1,8 @@
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -20,28 +22,56 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment)
+        IHostEnvironment environment,
+        bool isMigrationJob = false)
     {
-        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        var connectionString = isMigrationJob
+            ? configuration.GetConnectionString("MigrationsConnection") ?? configuration.GetConnectionString("DefaultConnection")
+            : configuration.GetConnectionString("DefaultConnection");
 
         services.AddDbContext<ApplicationContext>(options =>
         {
             options.UseNpgsql(connectionString, npgsql =>
                 {
                     npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name);
-                    npgsql.EnableRetryOnFailure(
-                        maxRetryCount: 3,
-                        maxRetryDelay: TimeSpan.FromSeconds(5),
-                        errorCodesToAdd: null);
+                    if (!isMigrationJob)
+                    {
+                        npgsql.EnableRetryOnFailure(
+                            maxRetryCount: 3,
+                            maxRetryDelay: TimeSpan.FromSeconds(5),
+                            errorCodesToAdd: null);
+                    }
                 })
                 .UseSnakeCaseNamingConvention();
         });
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationContext>());
 
-        services.AddDataProtection()
+        var dpBuilder = services.AddDataProtection()
             .SetApplicationName("WebApplicationRestaurant")
             .PersistKeysToDbContext<ApplicationContext>();
+
+        var certPath = configuration["DataProtection:CertificatePath"];
+        var certBase64 = configuration["DataProtection:CertificateBase64"];
+        var certPassword = configuration["DataProtection:CertificatePassword"];
+        var allowUnencrypted = configuration.GetValue("DataProtection:AllowUnencryptedKeys", false);
+
+        if (!string.IsNullOrWhiteSpace(certPath))
+        {
+            var cert = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
+            dpBuilder.ProtectKeysWithCertificate(cert);
+        }
+        else if (!string.IsNullOrWhiteSpace(certBase64))
+        {
+            var certBytes = Convert.FromBase64String(certBase64);
+            var cert = X509CertificateLoader.LoadPkcs12(certBytes, certPassword);
+            dpBuilder.ProtectKeysWithCertificate(cert);
+        }
+        else if (!environment.IsDevelopment() && !allowUnencrypted)
+        {
+            throw new InvalidOperationException(
+                "DataProtection certificate must be configured in non-development environments via DataProtection:CertificatePath or DataProtection:CertificateBase64.");
+        }
 
         services.AddIdentity<User, IdentityRole>(options =>
         {
@@ -68,12 +98,16 @@ public static class DependencyInjection
             redisOptions.AbortOnConnectFail = false;
             redisOptions.ConnectTimeout = 2000;
             redisOptions.SyncTimeout = 2000;
+            redisOptions.AsyncTimeout = 2000;
 
-            services.AddStackExchangeRedisCache(options =>
-            {
-                options.ConfigurationOptions = redisOptions;
-                options.InstanceName = "WebRestaurant:";
-            });
+            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
+            services.AddStackExchangeRedisCache(_ => { });
+            services.AddOptions<RedisCacheOptions>()
+                .Configure<IConnectionMultiplexer>((options, multiplexer) =>
+                {
+                    options.ConnectionMultiplexerFactory = () => Task.FromResult(multiplexer);
+                    options.InstanceName = "WebRestaurant:";
+                });
         }
         else
         {
@@ -89,7 +123,7 @@ public static class DependencyInjection
 
         if (useRedis)
         {
-            healthChecks.AddCheck<DistributedCacheHealthCheck>("redis", tags: ["ready"]);
+            healthChecks.AddCheck<DistributedCacheHealthCheck>("redis", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
         }
 
         return services;

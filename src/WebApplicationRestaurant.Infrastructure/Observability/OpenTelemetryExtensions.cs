@@ -77,16 +77,26 @@ public static class OpenTelemetryExtensions
             otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
         }
 
-        if (!string.IsNullOrWhiteSpace(otlpEndpoint) && Uri.TryCreate(otlpEndpoint, UriKind.Absolute, out var otlpUri))
+        if (!string.IsNullOrWhiteSpace(otlpEndpoint))
         {
-            var otlpProtocol = builder.Configuration["OpenTelemetry:OtlpProtocol"]
-                ?? builder.Configuration["OTEL_EXPORTER_OTLP_PROTOCOL"];
+            if (Uri.TryCreate(otlpEndpoint, UriKind.Absolute, out var otlpUri))
+            {
+                var otlpProtocol = builder.Configuration["OpenTelemetry:OtlpProtocol"];
+                if (string.IsNullOrWhiteSpace(otlpProtocol))
+                {
+                    otlpProtocol = builder.Configuration["OTEL_EXPORTER_OTLP_PROTOCOL"];
+                }
 
-            var protocol = string.Equals(otlpProtocol, "http/protobuf", StringComparison.OrdinalIgnoreCase)
-                ? OtlpExportProtocol.HttpProtobuf
-                : OtlpExportProtocol.Grpc;
+                var protocol = string.Equals(otlpProtocol, "http/protobuf", StringComparison.OrdinalIgnoreCase)
+                    ? OtlpExportProtocol.HttpProtobuf
+                    : OtlpExportProtocol.Grpc;
 
-            otelBuilder.UseOtlpExporter(protocol, otlpUri);
+                otelBuilder.UseOtlpExporter(protocol, otlpUri);
+            }
+            else
+            {
+                Console.Error.WriteLine("Warning: Invalid OpenTelemetry OTLP endpoint URI configured; OTLP exporter was not enabled.");
+            }
         }
 
         return builder;

@@ -1,7 +1,6 @@
 @model PlaceDetailsDto
 @{
     ViewData["Title"] = $"Видалення столика №{Model.Number}";
-    var activeCount = Model.Reservations.Items.Count(r => r.IsActive);
 }
 
 <h1 class="h3 mb-3">Видалення столика №@Model.Number</h1>
@@ -15,7 +14,7 @@
     <dd class="col-sm-9">Столик №@Model.Number</dd>
 
     <dt class="col-sm-3">Усього бронювань в історії</dt>
-    <dd class="col-sm-9">@Model.Reservations.TotalCount (активних на сторінці: @activeCount)</dd>
+    <dd class="col-sm-9">@Model.Reservations.TotalCount (активних майбутніх: @Model.ActiveFutureReservationsCount)</dd>
 </dl>
 
 <form asp-action="Delete" method="post" class="d-flex gap-2">

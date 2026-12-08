@@ -35,7 +35,7 @@ public sealed class DomainEntitiesTests
             ]
         };
 
-        var closed = order.TryClose(DateTimeOffset.UtcNow);
+        var closed = order.TryClose(new DateTimeOffset(2026, 11, 30, 18, 0, 0, TimeSpan.Zero));
 
         using (Assert.Multiple())
         {

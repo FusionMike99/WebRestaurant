@@ -52,6 +52,7 @@ jobs:
       - name: Run unit & integration tests (TRX + Cobertura coverage)
         env:
           TEST_POSTGRES_CONNECTION: "Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=postgres"
+          TEST_REDIS_CONNECTION: "localhost:6379"
         run: >-
           dotnet test
           --solution WebApplicationRestaurant.slnx
@@ -116,19 +117,30 @@ jobs:
               print("\n### Code Coverage (Cobertura)\n")
               print("| Assembly | Line Coverage | Branch Coverage |")
               print("| :--- | ---: | ---: |")
-              root = ET.parse(cobertura_files[0]).getroot()
-              for pkg in sorted(root.findall("./packages/package"), key=lambda p: p.attrib.get("name", "")):
-                  name = pkg.attrib.get("name", "")
-                  line_rate = float(pkg.attrib.get("line-rate", 0.0)) * 100
-                  branch_rate = float(pkg.attrib.get("branch-rate", 0.0)) * 100
+              packages = {}
+              total_lines_cov = 0
+              total_lines_val = 0
+              total_branches_cov = 0
+              total_branches_val = 0
+              for cov_file in cobertura_files:
+                  root = ET.parse(cov_file).getroot()
+                  total_lines_cov += int(root.attrib.get("lines-covered", "0"))
+                  total_lines_val += int(root.attrib.get("lines-valid", "0"))
+                  total_branches_cov += int(root.attrib.get("branches-covered", "0"))
+                  total_branches_val += int(root.attrib.get("branches-valid", "0"))
+                  for pkg in root.findall("./packages/package"):
+                      name = pkg.attrib.get("name", "")
+                      line_rate = float(pkg.attrib.get("line-rate", 0.0)) * 100
+                      branch_rate = float(pkg.attrib.get("branch-rate", 0.0)) * 100
+                      prev = packages.get(name)
+                      if prev is None or line_rate > prev[0]:
+                          packages[name] = (line_rate, branch_rate)
+              for name in sorted(packages):
+                  line_rate, branch_rate = packages[name]
                   print(f"| `{name}` | {line_rate:.1f}% | {branch_rate:.1f}% |")
-              total_line = float(root.attrib.get("line-rate", 0.0)) * 100
-              total_branch = float(root.attrib.get("branch-rate", 0.0)) * 100
-              lines_cov = root.attrib.get("lines-covered", "0")
-              lines_val = root.attrib.get("lines-valid", "0")
-              branches_cov = root.attrib.get("branches-covered", "0")
-              branches_val = root.attrib.get("branches-valid", "0")
-              print(f"| **Total** | **{total_line:.1f}%** ({lines_cov}/{lines_val}) | **{total_branch:.1f}%** ({branches_cov}/{branches_val}) |")
+              total_line = (total_lines_cov / total_lines_val * 100.0) if total_lines_val else 0.0
+              total_branch = (total_branches_cov / total_branches_val * 100.0) if total_branches_val else 0.0
+              print(f"| **Total** | **{total_line:.1f}%** ({total_lines_cov}/{total_lines_val}) | **{total_branch:.1f}%** ({total_branches_cov}/{total_branches_val}) |")
           PY
 
       - name: Upload test & coverage artifacts

@@ -415,4 +415,28 @@ public sealed class MenuPlanServiceTests(SqliteTestDb db)
             await Assert.That(afterEnd).IsEmpty();
         }
     }
+
+    [Test]
+    public async Task UpdateAsync_DetectsStaleVersionConflict()
+    {
+        var plan = new MenuPlan
+        {
+            PlanStartDate = new DateOnly(2026, 12, 1),
+            PlanEndDate = new DateOnly(2026, 12, 5),
+            Version = 7u
+        };
+        db.Context.MenuPlans.Add(plan);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var result = await service.UpdateAsync(new MenuPlanEditDto
+        {
+            Id = plan.Id,
+            Version = 2u,
+            PlanStartDate = new DateOnly(2026, 12, 2),
+            PlanEndDate = new DateOnly(2026, 12, 6)
+        });
+
+        await Assert.That(result.Status).IsEqualTo(ResultStatus.Conflict);
+    }
 }

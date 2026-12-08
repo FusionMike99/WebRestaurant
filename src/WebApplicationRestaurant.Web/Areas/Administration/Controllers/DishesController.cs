@@ -147,6 +147,7 @@ public sealed class DishesController(
             {
                 item.IngredientName = meta.IngredientName;
                 item.UnitName = meta.UnitName;
+                item.IsArchivedIngredient = meta.IsArchivedIngredient;
             }
         }
 
@@ -168,7 +169,17 @@ public sealed class DishesController(
     [HttpPost, ActionName("Delete")]
     public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
     {
-        await dishService.ArchiveOrDeleteAsync(id, cancellationToken);
+        var result = await dishService.ArchiveOrDeleteAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
         return RedirectToAction(nameof(Index));
     }
 

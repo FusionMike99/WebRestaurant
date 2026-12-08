@@ -1,10 +1,15 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Observability;
 
 namespace WebApplicationRestaurant.Web.Session;
+
+[JsonSerializable(typeof(List<CartEntryDto>))]
+[JsonSerializable(typeof(IReadOnlyCollection<CartEntryDto>))]
+internal partial class SessionCartJsonContext : JsonSerializerContext;
 
 public sealed class SessionCartStore(
     IHttpContextAccessor httpContextAccessor,
@@ -28,12 +33,13 @@ public sealed class SessionCartStore(
 
         try
         {
-            return JsonSerializer.Deserialize<List<CartEntryDto>>(json) ?? [];
+            return JsonSerializer.Deserialize(json, SessionCartJsonContext.Default.ListCartEntryDto) ?? [];
         }
         catch (JsonException ex)
         {
             logger.SessionCartCorrupted(cartKey, ex);
             session.Remove(scopedKey);
+            await session.CommitAsync(cancellationToken);
             return [];
         }
     }
@@ -50,7 +56,8 @@ public sealed class SessionCartStore(
         }
 
         await session.LoadAsync(cancellationToken);
-        session.SetString(scopedKey, JsonSerializer.Serialize(entries));
+        session.SetString(scopedKey, JsonSerializer.Serialize(entries, SessionCartJsonContext.Default.IReadOnlyCollectionCartEntryDto));
+        await session.CommitAsync(cancellationToken);
     }
 
     public async Task ClearAsync(string cartKey, CancellationToken cancellationToken = default)
@@ -63,6 +70,7 @@ public sealed class SessionCartStore(
 
         await session.LoadAsync(cancellationToken);
         session.Remove(scopedKey);
+        await session.CommitAsync(cancellationToken);
     }
 
     private (ISession? Session, string? ScopedKey) ResolveSessionAndKey(string cartKey)

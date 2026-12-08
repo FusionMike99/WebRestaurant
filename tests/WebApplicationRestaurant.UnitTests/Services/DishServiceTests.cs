@@ -129,7 +129,7 @@ public sealed class DishServiceTests(SqliteTestDb db)
 
         db.Context.Orders.Add(new Order
         {
-            CreateTime = DateTimeOffset.UtcNow,
+            CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
             PlaceId = place.Id,
             UserId = waiter.Id,
             Amount = 75m,
@@ -675,6 +675,67 @@ public sealed class DishServiceTests(SqliteTestDb db)
         {
             await Assert.That(onlyItem.IngredientId).IsEqualTo(ing1.Id);
             await Assert.That(onlyItem.Quantity).IsEqualTo(0.5m);
+        }
+    }
+
+    [Test]
+    public async Task GetDetailsAsync_IncludeArchived_ReturnsArchivedDishAndUpdateDetectsStaleVersion()
+    {
+        var (dishId, _, _) = await SeedDishWithIngredientsAsync();
+        var dish = await db.Context.Dishes.FindAsync(dishId);
+        dish!.Version = 5u;
+        dish.IsArchived = true;
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var hiddenDetails = await service.GetDetailsAsync(dishId);
+        var archivedDetails = await service.GetDetailsAsync(dishId, includeArchived: true);
+
+        dish.IsArchived = false;
+        await db.Context.SaveChangesAsync();
+        var staleUpdate = await service.UpdateAsync(new DishEditDto
+        {
+            Id = dishId,
+            Version = 1u,
+            Name = dish.Name,
+            CategoryId = dish.CategoryId,
+            DishUnitId = dish.DishUnitId,
+            Weight = dish.Weight,
+            Cost = dish.Cost
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(hiddenDetails).IsNull();
+            await Assert.That(archivedDetails).IsNotNull();
+            await Assert.That(staleUpdate.Status).IsEqualTo(ResultStatus.Conflict);
+        }
+    }
+
+    [Test]
+    public async Task UpdateRecipeAsync_PreservesAlreadySelectedArchivedIngredient()
+    {
+        var (dishId, ing1, _) = await SeedDishWithIngredientsAsync();
+        db.Context.RecipeItems.Add(new RecipeItem { DishId = dishId, IngredientId = ing1.Id, Quantity = 0.25m });
+        ing1.IsArchived = true;
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var editDto = await service.GetRecipeForEditAsync(dishId);
+        var archivedEntry = editDto!.Items.Single(i => i.IngredientId == ing1.Id);
+
+        var updateResult = await service.UpdateRecipeAsync(dishId,
+        [
+            new RecipeItemInputDto { IngredientId = ing1.Id, IsSelected = true, Quantity = 0.35m }
+        ]);
+        var updatedDetails = await service.GetDetailsAsync(dishId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(archivedEntry.IsArchivedIngredient).IsTrue();
+            await Assert.That(archivedEntry.IsSelected).IsTrue();
+            await Assert.That(updateResult.IsSuccess).IsTrue();
+            await Assert.That(updatedDetails!.RecipeItems.Single(r => r.IngredientId == ing1.Id).Quantity).IsEqualTo(0.35m);
         }
     }
 }

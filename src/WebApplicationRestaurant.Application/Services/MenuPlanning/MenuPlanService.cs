@@ -78,6 +78,7 @@ public sealed class MenuPlanService(
             .Select(mp => new MenuPlanEditDto
             {
                 Id = mp.Id,
+                Version = mp.Version,
                 PlanStartDate = mp.PlanStartDate,
                 PlanEndDate = mp.PlanEndDate
             })
@@ -145,11 +146,16 @@ public sealed class MenuPlanService(
             return validation;
         }
 
+        context.SetOriginalVersion(plan, dto.Version);
         plan.PlanStartDate = startDate;
         plan.PlanEndDate = endDate;
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("План меню був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {

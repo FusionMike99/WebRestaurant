@@ -33,6 +33,12 @@ public interface IApplicationDbContext
     void SetOriginalVersion<TEntity>(TEntity entity, uint version) where TEntity : class;
 
     bool IsUniqueOrExclusionViolation(DbUpdateException exception);
+
+    bool IsForeignKeyViolation(DbUpdateException exception);
+
+    Task LockOrderRowAsync(int orderId, CancellationToken cancellationToken = default);
+
+    Task LockRoleRowAsync(string normalizedRoleName, CancellationToken cancellationToken = default);
 }
 
 public interface ISessionCartStore

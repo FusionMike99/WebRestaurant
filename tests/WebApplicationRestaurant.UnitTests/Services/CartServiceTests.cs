@@ -115,4 +115,23 @@ public sealed class CartServiceTests
 
         await Assert.That(await service.GetItemsAsync("k")).IsEmpty();
     }
+
+    [Test]
+    public async Task AddOrIncrement_And_UpdateQuantity_RejectExceedingMaxQuantity()
+    {
+        var service = new CartService(new InMemoryCartStore());
+        await service.AddOrIncrementAsync("k", 10, 9m, maxQuantity: 10m);
+
+        var incrementOverflow = await service.AddOrIncrementAsync("k", 10, 2m, maxQuantity: 10m);
+        var updateOverflow = await service.UpdateQuantityAsync("k", 10, 11m, maxQuantity: 10m);
+        var items = await service.GetItemsAsync("k");
+
+        var item = await Assert.That(items).HasSingleItem();
+        using (Assert.Multiple())
+        {
+            await Assert.That(incrementOverflow.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(updateOverflow.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(item.Quantity).IsEqualTo(9m);
+        }
+    }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using System.Threading.RateLimiting;
@@ -9,19 +10,25 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.WebEncoders;
 using WebApplicationRestaurant.Application;
 using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.Observability;
 using WebApplicationRestaurant.Domain.Constants;
 using WebApplicationRestaurant.Infrastructure;
+using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.Infrastructure.Observability;
 using WebApplicationRestaurant.Infrastructure.Seeding;
 using WebApplicationRestaurant.Web.Middleware;
+using WebApplicationRestaurant.Web.Security;
 using WebApplicationRestaurant.Web.Session;
+using IPNetwork = System.Net.IPNetwork;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var migrateOnly = args.Contains("--migrate", StringComparer.OrdinalIgnoreCase);
+var seedOnly = args.Contains("--seed", StringComparer.OrdinalIgnoreCase);
 
 builder.AddRestaurantObservability();
 
@@ -33,8 +40,25 @@ builder.Services.Configure<HostOptions>(options =>
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
+    options.ForwardLimit = Math.Max(1, builder.Configuration.GetValue("ForwardedHeaders:ForwardLimit", 1));
+
+    var configuredNetworks = builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [];
+    foreach (var rawNetwork in configuredNetworks)
+    {
+        if (IPNetwork.TryParse(rawNetwork, out var network))
+        {
+            options.KnownIPNetworks.Add(network);
+        }
+    }
+
+    var configuredProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
+    foreach (var rawProxy in configuredProxies)
+    {
+        if (IPAddress.TryParse(rawProxy, out var proxy))
+        {
+            options.KnownProxies.Add(proxy);
+        }
+    }
 });
 
 builder.Services.Configure<FormOptions>(options =>
@@ -50,18 +74,27 @@ builder.Services.Configure<SecurityStampValidatorOptions>(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) =>
+    {
+        var loggerFactory = context.HttpContext.RequestServices.GetService<ILoggerFactory>();
+        loggerFactory?.CreateLogger("WebApplicationRestaurant.Web.RateLimiting").LoginRateLimited("in_memory");
+        RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", "rate_limited"));
+        return ValueTask.CompletedTask;
+    };
+
     options.AddPolicy("login", httpContext =>
     {
         var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
         var permitLimit = Math.Max(1, config.GetValue("RateLimiting:LoginPermitLimit", 15));
         var windowSeconds = Math.Max(1, config.GetValue("RateLimiting:LoginWindowSeconds", 60));
 
-        return RateLimitPartition.GetFixedWindowLimiter(
+        return RateLimitPartition.GetSlidingWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
+            factory: _ => new SlidingWindowRateLimiterOptions
             {
                 PermitLimit = permitLimit,
                 Window = TimeSpan.FromSeconds(windowSeconds),
+                SegmentsPerWindow = 4,
                 QueueLimit = 0,
                 AutoReplenishment = true
             });
@@ -69,7 +102,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddApplication(builder.Configuration["Restaurant:TimeZoneId"]);
-builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment, isMigrationJob: migrateOnly || seedOnly);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ISessionCartStore, SessionCartStore>();
@@ -79,14 +112,10 @@ builder.Services.Configure<WebEncoderOptions>(options =>
     options.TextEncoderSettings = new TextEncoderSettings(UnicodeRanges.BasicLatin, UnicodeRanges.Cyrillic);
 });
 
-builder.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-
 builder.Services.AddControllersWithViews(options =>
-    {
-        options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
-    })
-    .AddViewLocalization()
-    .AddDataAnnotationsLocalization();
+{
+    options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+});
 
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder()
@@ -124,12 +153,27 @@ builder.Services.AddSession(options =>
 
 var app = builder.Build();
 
-var migrateOnly = args.Contains("--migrate", StringComparer.OrdinalIgnoreCase);
-var seedOnly = args.Contains("--seed", StringComparer.OrdinalIgnoreCase);
+await using (var validationScope = app.Services.CreateAsyncScope())
+{
+    var db = validationScope.ServiceProvider.GetRequiredService<ApplicationContext>();
+    if (string.IsNullOrWhiteSpace(db.Database.GetConnectionString()))
+    {
+        throw new InvalidOperationException(
+            "Database connection string is not configured. Set ConnectionStrings:DefaultConnection (or ConnectionStrings:MigrationsConnection for --migrate).");
+    }
+
+    if (!app.Environment.IsDevelopment() &&
+        string.Equals(app.Configuration["AllowedHosts"], "*", StringComparison.Ordinal))
+    {
+        var startupLogger = validationScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+        startupLogger.LogWarning("AllowedHosts is set to '*' in a non-development environment. Restrict AllowedHosts to expected hostnames.");
+    }
+}
+
 var runStartupSeeding = builder.Configuration.GetValue("Seeding:RunOnStartup", false);
 var applyMigrationsOnStartup = builder.Configuration.GetValue("Seeding:ApplyMigrationsOnStartup", false);
 
-if (migrateOnly || seedOnly || runStartupSeeding)
+if (migrateOnly || seedOnly || runStartupSeeding || applyMigrationsOnStartup)
 {
     await using var scope = app.Services.CreateAsyncScope();
     var initializer = scope.ServiceProvider.GetRequiredService<DatabaseInitializer>();
@@ -163,7 +207,12 @@ else
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (app.Configuration.GetValue("HttpsRedirection:Enabled", true))
+{
+    app.UseWhen(
+        context => !context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase),
+        branch => branch.UseHttpsRedirection());
+}
 
 var ukCulture = new CultureInfo("uk-UA");
 ukCulture.NumberFormat.NumberDecimalSeparator = ".";
@@ -179,6 +228,7 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 
 app.UseRouting();
 app.UseRateLimiter();
+app.UseMiddleware<RedisLoginRateLimitMiddleware>();
 
 app.UseAuthentication();
 app.UseMiddleware<TelemetryContextMiddleware>();

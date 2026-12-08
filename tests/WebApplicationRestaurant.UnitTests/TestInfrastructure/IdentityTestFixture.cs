@@ -62,20 +62,29 @@ public sealed class IdentityTestFixture : IAsyncDisposable
         RoleManager = _scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
     }
 
+    public TimeProvider TimeProvider { get; } = new FixedIdentityTimeProvider(
+        new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+
     public UserManagementService CreateService(
         UserManager<User>? userManagerOverride = null,
-        RoleManager<IdentityRole>? roleManagerOverride = null) =>
+        RoleManager<IdentityRole>? roleManagerOverride = null,
+        Microsoft.Extensions.Logging.ILogger<UserManagementService>? loggerOverride = null) =>
         new(
             Context,
             userManagerOverride ?? UserManager,
             roleManagerOverride ?? RoleManager,
-            TimeProvider.System,
-            NullLogger<UserManagementService>.Instance);
+            TimeProvider,
+            loggerOverride ?? NullLogger<UserManagementService>.Instance);
 
     public async ValueTask DisposeAsync()
     {
         await _scope.DisposeAsync();
         await _provider.DisposeAsync();
         await _connection.DisposeAsync();
+    }
+
+    private sealed class FixedIdentityTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

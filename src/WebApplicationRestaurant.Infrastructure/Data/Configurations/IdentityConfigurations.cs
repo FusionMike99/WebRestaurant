@@ -10,7 +10,10 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
     public void Configure(EntityTypeBuilder<User> entity)
     {
         entity.ToTable("asp_net_users");
-        entity.HasIndex(u => u.NormalizedEmail).HasDatabaseName("email_index");
+        entity.HasIndex(u => u.NormalizedEmail)
+            .IsUnique()
+            .HasFilter("normalized_email IS NOT NULL")
+            .HasDatabaseName("email_index");
         entity.HasIndex(u => u.NormalizedUserName).HasDatabaseName("user_name_index");
 
         entity.Property(e => e.Name)

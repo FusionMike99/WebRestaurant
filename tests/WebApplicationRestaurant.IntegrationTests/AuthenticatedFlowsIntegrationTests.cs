@@ -28,7 +28,7 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
     }
 
     [Test]
-    public async Task Login_FiveFailedAttempts_LocksOutAccountWithUkrainianMessage()
+    public async Task Login_FiveFailedAttempts_LocksOutAccountWithoutEnumeratingLockoutState()
     {
         using var client = factory.CreateNoRedirectClient();
 
@@ -51,7 +51,31 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
             lastBody = await postLogin.Content.ReadAsStringAsync();
         }
 
-        await Assert.That(lastBody).Contains("заблоковано", StringComparison.OrdinalIgnoreCase);
+        // Valid password must now be rejected while still returning the generic error message.
+        var retryGet = await client.GetAsync("/Account/Login");
+        var retryToken = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(await retryGet.Content.ReadAsStringAsync());
+        using var validForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = retryToken,
+            ["UserName"] = "waiter1",
+            ["Password"] = "Waiter123",
+            ["RememberMe"] = "false"
+        });
+        var blockedLogin = await client.PostAsync("/Account/Login", validForm);
+        var blockedBody = await blockedLogin.Content.ReadAsStringAsync();
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var user = await userManager.FindByNameAsync("waiter1");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(lastBody).Contains("Неправильний логін або пароль.");
+            await Assert.That(lastBody).DoesNotContain("заблоковано", StringComparison.OrdinalIgnoreCase);
+            await Assert.That(blockedLogin.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(blockedBody).Contains("Неправильний логін або пароль.");
+            await Assert.That(await userManager.IsLockedOutAsync(user!)).IsTrue();
+        }
     }
 
     [Test]
@@ -87,7 +111,7 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
 
             var order = new Order
             {
-                CreateTime = DateTimeOffset.UtcNow,
+                CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
                 PlaceId = place.Id,
                 UserId = waiter1!.Id,
                 Amount = 100m,
@@ -280,6 +304,140 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
             var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
             var savedCount = db.RecipeItems.Count(r => r.DishId == dishId);
             await Assert.That(savedCount).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task EditRecipe_HappyPath_UpdatesActiveAndPreservesExistingArchivedIngredient()
+    {
+        int dishId;
+        int archivedIngId;
+        int activeIngId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var category = db.Categories.First();
+            var dishUnit = db.DishUnits.First();
+            var ingUnit = db.IngredientUnits.First();
+            var archivedIng = new Ingredient { Name = "Архівна приправа", Count = 1m, DeliveryDate = new DateOnly(2026, 12, 1), IngredientUnitId = ingUnit.Id, IsArchived = true };
+            var activeIng = new Ingredient { Name = "Морква свіжа", Count = 5m, DeliveryDate = new DateOnly(2026, 12, 1), IngredientUnitId = ingUnit.Id };
+            var dish = new Dish { Name = "Суп овочевий", Weight = 300m, Cost = 120m, CategoryId = category.Id, DishUnitId = dishUnit.Id };
+            db.AddRange(archivedIng, activeIng, dish);
+            await db.SaveChangesAsync();
+
+            db.RecipeItems.Add(new RecipeItem { DishId = dish.Id, IngredientId = archivedIng.Id, Quantity = 0.01m });
+            await db.SaveChangesAsync();
+
+            dishId = dish.Id;
+            archivedIngId = archivedIng.Id;
+            activeIngId = activeIng.Id;
+        }
+
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
+        var getHtml = await (await adminClient.GetAsync($"/Administration/Dishes/EditRecipe?dishId={dishId}")).Content.ReadAsStringAsync();
+        var token = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(getHtml);
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["DishId"] = dishId.ToString(),
+            ["Items[0].IngredientId"] = archivedIngId.ToString(),
+            ["Items[0].IsSelected"] = "true",
+            ["Items[0].Quantity"] = "0.025",
+            ["Items[1].IngredientId"] = activeIngId.ToString(),
+            ["Items[1].IsSelected"] = "true",
+            ["Items[1].Quantity"] = "0.4"
+        });
+
+        var postResponse = await adminClient.PostAsync("/Administration/Dishes/EditRecipe", form);
+        await Assert.That(postResponse.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var items = db.RecipeItems.Where(r => r.DishId == dishId).ToList();
+            using (Assert.Multiple())
+            {
+                await Assert.That(items.Count).IsEqualTo(2);
+                await Assert.That(items.Single(i => i.IngredientId == archivedIngId).Quantity).IsEqualTo(0.025m);
+                await Assert.That(items.Single(i => i.IngredientId == activeIngId).Quantity).IsEqualTo(0.4m);
+            }
+        }
+    }
+
+    [Test]
+    public async Task WaiterOrderCreate_RepeatedPostWithSameIdempotencyKey_CreatesSingleOrder()
+    {
+        int placeId;
+        int dishId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var clock = scope.ServiceProvider.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
+            var category = db.Categories.First();
+            var unit = db.DishUnits.First();
+            var place = new Place { Number = 77 };
+            var dish = new Dish { Name = "Вареники", Weight = 250m, Cost = 110m, CategoryId = category.Id, DishUnitId = unit.Id };
+            var plan = new MenuPlan
+            {
+                PlanStartDate = clock.Today.AddDays(-1),
+                PlanEndDate = clock.Today.AddDays(1),
+                Dishes = [dish]
+            };
+            db.AddRange(place, dish, plan);
+            await db.SaveChangesAsync();
+            placeId = place.Id;
+            dishId = dish.Id;
+        }
+
+        using var waiterClient = await factory.CreateAuthenticatedClientAsync("waiter1", "Waiter123");
+        var orderingHtml = await (await waiterClient.GetAsync("/Waiter/Ordering")).Content.ReadAsStringAsync();
+        var addToken = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(orderingHtml);
+        using (var addForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = addToken,
+            ["id"] = dishId.ToString()
+        }))
+        {
+            var addResp = await waiterClient.PostAsync("/Waiter/Ordering/AddToCart", addForm);
+            await Assert.That(addResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        }
+
+        var checkoutHtml = await (await waiterClient.GetAsync("/Waiter/Ordering/GoToOrder")).Content.ReadAsStringAsync();
+        var checkoutToken = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(checkoutHtml);
+        var idempotencyMatch = System.Text.RegularExpressions.Regex.Match(
+            checkoutHtml,
+            "name=\"IdempotencyKey\"[^>]*value=\"([^\"]+)\"");
+        await Assert.That(idempotencyMatch.Success).IsTrue();
+        var idempotencyKey = Guid.Parse(idempotencyMatch.Groups[1].Value);
+
+        using (var form1 = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = checkoutToken,
+            ["IdempotencyKey"] = idempotencyKey.ToString(),
+            ["PlaceId"] = placeId.ToString()
+        }))
+        {
+            var resp1 = await waiterClient.PostAsync("/Waiter/Ordering/Create", form1);
+            await Assert.That(resp1.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        }
+
+        using (var form2 = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = checkoutToken,
+            ["IdempotencyKey"] = idempotencyKey.ToString(),
+            ["PlaceId"] = placeId.ToString()
+        }))
+        {
+            var resp2 = await waiterClient.PostAsync("/Waiter/Ordering/Create", form2);
+            await Assert.That(resp2.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var ordersCount = db.Orders.Count(o => o.IdempotencyKey == idempotencyKey);
+            await Assert.That(ordersCount).IsEqualTo(1);
         }
     }
 }

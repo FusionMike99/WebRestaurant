@@ -69,6 +69,8 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
     {
         builder.UseEnvironment("Development");
 
+        var redisConnection = Environment.GetEnvironmentVariable("TEST_REDIS_CONNECTION") ?? string.Empty;
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -77,7 +79,8 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
                 ["Seeding:RunOnStartup"] = "false",
                 ["Seeding:ApplyMigrationsOnStartup"] = "false",
                 ["Seeding:SeedDemoUsers"] = "true",
-                ["ConnectionStrings:Redis"] = "",
+                ["DataProtection:AllowUnencryptedKeys"] = "true",
+                ["ConnectionStrings:Redis"] = redisConnection,
                 ["RateLimiting:LoginPermitLimit"] = "100",
                 ["RateLimiting:LoginWindowSeconds"] = "60"
             });
@@ -93,7 +96,13 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
             {
                 services.AddDbContext<ApplicationContext>(options =>
                     options.UseNpgsql(_postgresConnectionString, npgsql =>
-                            npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name))
+                        {
+                            npgsql.MigrationsAssembly(typeof(ApplicationContext).Assembly.GetName().Name);
+                            npgsql.EnableRetryOnFailure(
+                                maxRetryCount: 3,
+                                maxRetryDelay: TimeSpan.FromSeconds(5),
+                                errorCodesToAdd: null);
+                        })
                         .UseSnakeCaseNamingConvention());
             }
             else

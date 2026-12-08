@@ -41,6 +41,18 @@ public static partial class LogEvents
     public static partial void UserLoggedOut(this ILogger logger, string userId);
 
     [LoggerMessage(
+        EventId = 2004,
+        Level = LogLevel.Warning,
+        Message = "Login rate limit exceeded ({LimiterBackend}).")]
+    public static partial void LoginRateLimited(this ILogger logger, string limiterBackend);
+
+    [LoggerMessage(
+        EventId = 7001,
+        Level = LogLevel.Warning,
+        Message = "OpenTelemetry OTLP endpoint configuration is invalid; OTLP exporter was not enabled.")]
+    public static partial void InvalidOtlpEndpointConfigured(this ILogger logger);
+
+    [LoggerMessage(
         EventId = 2010,
         Level = LogLevel.Information,
         Message = "Created user {TargetUserId}.")]
@@ -49,8 +61,8 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 2011,
         Level = LogLevel.Warning,
-        Message = "Failed to create user: {Errors}.")]
-    public static partial void UserCreateFailed(this ILogger logger, string errors);
+        Message = "Failed to create user (Codes: {ErrorCodes}).")]
+    public static partial void UserCreateFailed(this ILogger logger, string errorCodes);
 
     [LoggerMessage(
         EventId = 2012,
@@ -61,8 +73,8 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 2013,
         Level = LogLevel.Warning,
-        Message = "Failed to update user {TargetUserId}: {Errors}.")]
-    public static partial void UserUpdateFailed(this ILogger logger, string targetUserId, string errors);
+        Message = "Failed to update user {TargetUserId} (Codes: {ErrorCodes}).")]
+    public static partial void UserUpdateFailed(this ILogger logger, string targetUserId, string errorCodes);
 
     [LoggerMessage(
         EventId = 2014,
@@ -73,8 +85,8 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 2015,
         Level = LogLevel.Warning,
-        Message = "Failed to delete user {TargetUserId}: {Errors}.")]
-    public static partial void UserDeleteFailed(this ILogger logger, string targetUserId, string errors);
+        Message = "Failed to delete user {TargetUserId} (Codes: {ErrorCodes}).")]
+    public static partial void UserDeleteFailed(this ILogger logger, string targetUserId, string errorCodes);
 
     [LoggerMessage(
         EventId = 2016,
@@ -85,8 +97,8 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 2017,
         Level = LogLevel.Warning,
-        Message = "Failed to reset password for user {TargetUserId}: {Errors}.")]
-    public static partial void UserPasswordChangeFailed(this ILogger logger, string targetUserId, string errors);
+        Message = "Failed to reset password for user {TargetUserId} (Codes: {ErrorCodes}).")]
+    public static partial void UserPasswordChangeFailed(this ILogger logger, string targetUserId, string errorCodes);
 
     [LoggerMessage(
         EventId = 2020,
@@ -97,8 +109,8 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 2021,
         Level = LogLevel.Warning,
-        Message = "Failed to create role {RoleName}: {Errors}.")]
-    public static partial void RoleCreateFailed(this ILogger logger, string roleName, string errors);
+        Message = "Failed to create role {RoleName} (Codes: {ErrorCodes}).")]
+    public static partial void RoleCreateFailed(this ILogger logger, string roleName, string errorCodes);
 
     [LoggerMessage(
         EventId = 2022,

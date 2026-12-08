@@ -55,6 +55,12 @@ public sealed class OrderingController(
     [HttpPost]
     public async Task<IActionResult> ChangeCart(int dishId, int newCount, CancellationToken cancellationToken)
     {
+        if (!ModelState.IsValid)
+        {
+            TempData["ErrorMessage"] = "Некоректна кількість страви.";
+            return RedirectToAction(nameof(GoToCart));
+        }
+
         var result = await orderService.UpdateCartItemQuantityAsync(dishId, newCount, cancellationToken);
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
@@ -89,7 +95,11 @@ public sealed class OrderingController(
         }
 
         await PopulatePlacesAsync(null, cancellationToken);
-        return View("Order", new OrderCheckoutViewModel { CartItems = cartItems });
+        return View("Order", new OrderCheckoutViewModel
+        {
+            IdempotencyKey = Guid.NewGuid(),
+            CartItems = cartItems
+        });
     }
 
     [HttpPost]
@@ -99,7 +109,11 @@ public sealed class OrderingController(
 
         if (ModelState.IsValid)
         {
-            var result = await orderService.CreateOrderAsync(model.PlaceId, waiterUserId, cancellationToken);
+            var result = await orderService.CreateOrderAsync(
+                model.PlaceId,
+                waiterUserId,
+                model.IdempotencyKey,
+                cancellationToken);
             if (result.IsSuccess)
             {
                 return RedirectToAction("Details", "ChangingOrderStatuses", new { area = "Waiter", id = result.Value });
@@ -117,6 +131,7 @@ public sealed class OrderingController(
         var cartItems = await orderService.GetCartViewAsync(cancellationToken);
         return View("Order", new OrderCheckoutViewModel
         {
+            IdempotencyKey = model.IdempotencyKey,
             PlaceId = model.PlaceId,
             CartItems = cartItems
         });

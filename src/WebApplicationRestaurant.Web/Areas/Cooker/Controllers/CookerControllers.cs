@@ -31,7 +31,7 @@ public sealed class ChangingDishStatusesController(
             return NotFound();
         }
 
-        var dish = await dishService.GetDetailsAsync(id.Value, cancellationToken);
+        var dish = await dishService.GetDetailsAsync(id.Value, includeArchived: true, cancellationToken);
         return dish is null ? NotFound() : View(dish);
     }
 
@@ -95,6 +95,12 @@ public sealed class OrderingIngredientsController(
     [HttpPost]
     public async Task<IActionResult> ChangeCart(int ingredientId, decimal newCount, CancellationToken cancellationToken)
     {
+        if (!ModelState.IsValid)
+        {
+            TempData["ErrorMessage"] = "Некоректна кількість інгредієнта.";
+            return RedirectToAction(nameof(GoToCart));
+        }
+
         var result = await ingredientOrderService.UpdateCartItemQuantityAsync(ingredientId, newCount, cancellationToken);
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
@@ -130,6 +136,7 @@ public sealed class OrderingIngredientsController(
 
         return View("Order", new IngredientOrderCheckoutViewModel
         {
+            IdempotencyKey = Guid.NewGuid(),
             OrderDate = clock.Today,
             CartItems = items
         });
@@ -142,7 +149,11 @@ public sealed class OrderingIngredientsController(
 
         if (ModelState.IsValid)
         {
-            var result = await ingredientOrderService.CreateOrderAsync(model.OrderDate, cookerUserId, cancellationToken);
+            var result = await ingredientOrderService.CreateOrderAsync(
+                model.OrderDate,
+                cookerUserId,
+                model.IdempotencyKey,
+                cancellationToken);
             if (result.IsSuccess)
             {
                 return RedirectToAction(nameof(Index));
@@ -159,6 +170,7 @@ public sealed class OrderingIngredientsController(
         var items = await ingredientOrderService.GetCartViewAsync(cancellationToken);
         return View("Order", new IngredientOrderCheckoutViewModel
         {
+            IdempotencyKey = model.IdempotencyKey,
             OrderDate = model.OrderDate,
             CartItems = items
         });

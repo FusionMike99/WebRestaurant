@@ -123,7 +123,17 @@ public sealed class MenuPlansController(
     [HttpPost, ActionName("Delete")]
     public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
     {
-        await menuPlanService.DeleteAsync(id, cancellationToken);
+        var result = await menuPlanService.DeleteAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
         return RedirectToAction(nameof(Index));
     }
 }

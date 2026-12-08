@@ -68,9 +68,10 @@ public sealed class LookupService<TEntity>(
             return Result<int>.ValidationError("Назва є обов'язковою.");
         }
 
+        var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => !x.IsArchived && x.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.Name.ToLower() == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
@@ -110,9 +111,10 @@ public sealed class LookupService<TEntity>(
             return Result.NotFound();
         }
 
+        var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => !x.IsArchived && x.Id != dto.Id && x.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.Id != dto.Id && x.Name.ToLower() == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
@@ -155,7 +157,18 @@ public sealed class LookupService<TEntity>(
             context.Set<TEntity>().Remove(entity);
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("Запис був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            return Result.Conflict("Запис щойно був використаний іншим об'єктом. Оновіть сторінку та повторіть дію для архівації.");
+        }
 
         var operation = isReferenced ? "archived" : "deleted";
         logger.CatalogOperationCompleted(typeof(TEntity).Name, id, operation);

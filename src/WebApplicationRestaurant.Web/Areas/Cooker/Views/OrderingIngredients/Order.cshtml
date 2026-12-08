@@ -42,6 +42,7 @@ else
     <div class="col-md-6">
         <form asp-action="Create" method="post">
             <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+            <input type="hidden" asp-for="IdempotencyKey" />
 
             <div class="mb-3">
                 <label asp-for="OrderDate" class="form-label"></label>

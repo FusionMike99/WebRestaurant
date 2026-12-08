@@ -5,6 +5,7 @@ public class MenuPlan
     public int Id { get; set; }
     public DateOnly PlanStartDate { get; set; }
     public DateOnly PlanEndDate { get; set; }
+    public uint Version { get; set; }
     public List<Dish> Dishes { get; set; } = [];
 
     public bool HasValidDateRange() => PlanStartDate <= PlanEndDate;

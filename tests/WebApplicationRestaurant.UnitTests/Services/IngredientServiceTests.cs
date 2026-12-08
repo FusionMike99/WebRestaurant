@@ -490,4 +490,50 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
 
         await Assert.That(created.IsSuccess).IsTrue();
     }
+
+    [Test]
+    public async Task ArchiveOrDeleteAsync_BlocksArchivingIngredientUsedInAwaitingOrder()
+    {
+        var unit = await SeedUnitAsync();
+        var category = new Category { Name = "Перші" };
+        var dishUnit = new DishUnit { Name = "порція" };
+        var place = new Place { Number = 10 };
+        var waiter = new User { Id = "w-ing", UserName = "wing", Name = "І", Surname = "П" };
+        var ingredient = new Ingredient { Name = "Буряк", Count = 10m, DeliveryDate = new DateOnly(2026, 11, 20), IngredientUnitId = unit.Id };
+        db.Context.AddRange(category, dishUnit, place, waiter, ingredient);
+        await db.Context.SaveChangesAsync();
+
+        var dish = new Dish
+        {
+            Name = "Борщ",
+            Weight = 300m,
+            Cost = 100m,
+            CategoryId = category.Id,
+            DishUnitId = dishUnit.Id,
+            RecipeItems = [new RecipeItem { IngredientId = ingredient.Id, Quantity = 0.2m }]
+        };
+        db.Context.Dishes.Add(dish);
+        await db.Context.SaveChangesAsync();
+
+        db.Context.Orders.Add(new Order
+        {
+            CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
+            PlaceId = place.Id,
+            UserId = waiter.Id,
+            Amount = 100m,
+            Status = CustomerOrderStatus.Open,
+            Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 100m, Status = DishPreparationStatus.Awaiting }]
+        });
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var result = await service.ArchiveOrDeleteAsync(ingredient.Id);
+        var persisted = await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == ingredient.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(persisted.IsArchived).IsFalse();
+        }
+    }
 }

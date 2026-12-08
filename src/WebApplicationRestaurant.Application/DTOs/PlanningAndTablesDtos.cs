@@ -18,6 +18,7 @@ public sealed record MenuPlanDetailsDto(
 public sealed class MenuPlanEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Required(ErrorMessage = "Дата початку плану є обов'язковою.")]
     [Display(Name = "Дата початку плану")]
@@ -84,6 +85,7 @@ public sealed record ReservationListItemDto(
     int TableNumber,
     string ReserverName,
     DateTimeOffset ReserveTime,
+    DateTimeOffset ReserveEndTime,
     bool IsActive,
     DateTimeOffset CreatedAt);
 
@@ -97,6 +99,7 @@ public sealed record PlaceListItemDto(
 public sealed record PlaceDetailsDto(
     int Id,
     int Number,
+    int ActiveFutureReservationsCount,
     PagedResult<ReservationListItemDto> Reservations);
 
 public sealed class PlaceEditDto

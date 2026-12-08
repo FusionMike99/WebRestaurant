@@ -12,6 +12,7 @@ public class Order
     public CustomerOrderStatus Status { get; set; } = CustomerOrderStatus.Open;
     public int PlaceId { get; set; }
     public string UserId { get; set; } = string.Empty;
+    public Guid? IdempotencyKey { get; set; }
     public uint Version { get; set; }
 
     public Place Place { get; set; } = null!;
@@ -38,6 +39,7 @@ public class Order
 
     public bool CanCancel() =>
         Status == CustomerOrderStatus.Open
+        && Items.Count > 0
         && Items.All(item => item.Status == DishPreparationStatus.Awaiting);
 
     public bool TryCancel(DateTimeOffset cancelledAt)
@@ -99,6 +101,7 @@ public class OrderIngredients
     public DateOnly OrderDate { get; set; }
     public IngredientOrderStatus Status { get; set; } = IngredientOrderStatus.Open;
     public string UserId { get; set; } = string.Empty;
+    public Guid? IdempotencyKey { get; set; }
     public uint Version { get; set; }
 
     public User User { get; set; } = null!;
@@ -106,7 +109,7 @@ public class OrderIngredients
 
     public bool TryClose()
     {
-        if (Status == IngredientOrderStatus.Closed)
+        if (Status != IngredientOrderStatus.Open)
         {
             return false;
         }

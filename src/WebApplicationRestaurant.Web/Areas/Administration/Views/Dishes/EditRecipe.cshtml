@@ -22,9 +22,9 @@
             <table class="table table-striped table-hover align-middle">
                 <thead class="table-light">
                     <tr>
-                        <th style="width: 4rem;">Обрати</th>
+                        <th class="col-w-4">Обрати</th>
                         <th>Інгредієнт</th>
-                        <th style="width: 14rem;">Кількість</th>
+                        <th class="col-w-14">Кількість</th>
                         <th>Одиниця виміру</th>
                     </tr>
                 </thead>
@@ -34,12 +34,17 @@
                         <tr>
                             <td>
                                 <input type="hidden" asp-for="Items[i].IngredientId" />
+                                <input type="hidden" asp-for="Items[i].IsArchivedIngredient" />
                                 <div class="form-check">
                                     <input asp-for="Items[i].IsSelected" class="form-check-input" />
                                 </div>
                             </td>
                             <td>
                                 <label asp-for="Items[i].IsSelected" class="form-check-label">@Model.Items[i].IngredientName</label>
+                                @if (Model.Items[i].IsArchivedIngredient)
+                                {
+                                    <span class="badge bg-secondary ms-1">Архів</span>
+                                }
                             </td>
                             <td>
                                 <input asp-for="Items[i].Quantity" class="form-control form-control-sm" type="number" step="0.001" min="0.001" />

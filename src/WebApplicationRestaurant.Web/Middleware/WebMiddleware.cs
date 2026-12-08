@@ -7,6 +7,13 @@ public sealed class TelemetryContextMiddleware(RequestDelegate next, ILogger<Tel
 {
     public async Task InvokeAsync(HttpContext httpContext)
     {
+        var path = httpContext.Request.Path;
+        if (IsNonTelemetryPath(path))
+        {
+            await next(httpContext);
+            return;
+        }
+
         var activity = Activity.Current;
         var routeValues = httpContext.GetRouteData().Values;
 
@@ -72,29 +79,56 @@ public sealed class TelemetryContextMiddleware(RequestDelegate next, ILogger<Tel
             await next(httpContext);
         }
     }
+
+    private static bool IsNonTelemetryPath(PathString path) =>
+        path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/js", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class SecurityHeadersMiddleware(RequestDelegate next)
 {
     public Task InvokeAsync(HttpContext httpContext)
     {
+        ApplyHeaders(httpContext);
+
         httpContext.Response.OnStarting(() =>
         {
-            ApplyHeaders(httpContext.Response.Headers);
+            ApplyAuthenticatedCacheHeaders(httpContext);
             return Task.CompletedTask;
         });
 
-        ApplyHeaders(httpContext.Response.Headers);
         return next(httpContext);
     }
 
-    private static void ApplyHeaders(IHeaderDictionary headers)
+    private static void ApplyHeaders(HttpContext httpContext)
     {
+        var headers = httpContext.Response.Headers;
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "DENY";
         headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
         headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
         headers["Content-Security-Policy"] =
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+        ApplyAuthenticatedCacheHeaders(httpContext);
     }
+
+    private static void ApplyAuthenticatedCacheHeaders(HttpContext httpContext)
+    {
+        if (httpContext.User.Identity?.IsAuthenticated == true && !IsStaticAssetPath(httpContext.Request.Path))
+        {
+            var headers = httpContext.Response.Headers;
+            headers["Cache-Control"] = "no-store, no-cache";
+            headers["Pragma"] = "no-cache";
+        }
+    }
+
+    private static bool IsStaticAssetPath(PathString path) =>
+        path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/js", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase);
 }
