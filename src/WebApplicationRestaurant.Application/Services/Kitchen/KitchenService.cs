@@ -81,6 +81,8 @@ public sealed class KitchenService(
 
         return await context.ExecuteInTransactionAsync(async ct =>
         {
+            await context.LockOrderRowAsync(orderId, ct);
+
             var item = await context.OrderItems
                 .Include(oi => oi.Order)
                 .FirstOrDefaultAsync(oi => oi.OrderId == orderId && oi.DishId == dishId, ct);
@@ -116,14 +118,26 @@ public sealed class KitchenService(
                     .Where(r => r.DishId == item.DishId)
                     .ToListAsync(ct);
 
+                var archivedNames = new List<string>();
                 var deficits = new List<string>();
                 foreach (var recipeItem in recipeItems)
                 {
+                    if (recipeItem.Ingredient.IsArchived)
+                    {
+                        archivedNames.Add(recipeItem.Ingredient.Name);
+                        continue;
+                    }
+
                     var required = recipeItem.Quantity * item.Count;
-                    if (recipeItem.Ingredient.IsArchived || recipeItem.Ingredient.Count < required)
+                    if (recipeItem.Ingredient.Count < required)
                     {
                         deficits.Add($"{recipeItem.Ingredient.Name} (потрібно {required:0.###}, наявно {recipeItem.Ingredient.Count:0.###})");
                     }
+                }
+
+                if (archivedNames.Count > 0)
+                {
+                    return Result.ValidationError($"Неможливо прийняти страву: інгредієнти в архіві ({string.Join(", ", archivedNames)}).");
                 }
 
                 if (deficits.Count > 0)

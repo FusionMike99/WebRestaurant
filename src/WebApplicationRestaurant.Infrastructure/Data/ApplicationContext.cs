@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql;
 using WebApplicationRestaurant.Application.Abstractions;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Domain.Entities;
 
 namespace WebApplicationRestaurant.Infrastructure.Data;
@@ -41,16 +42,35 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
         var strategy = Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async ct =>
         {
+            ChangeTracker.Clear();
             await using var transaction = await Database.BeginTransactionAsync(ct);
             try
             {
                 var result = await operation(ct);
-                await transaction.CommitAsync(ct);
+                if (result is Result { IsSuccess: false })
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    ChangeTracker.Clear();
+                }
+                else
+                {
+                    await transaction.CommitAsync(ct);
+                }
+
                 return result;
             }
             catch
             {
-                await transaction.RollbackAsync(ct);
+                try
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                }
+                catch
+                {
+                    // Preserve original exception when connection is already broken.
+                }
+
+                ChangeTracker.Clear();
                 throw;
             }
         }, cancellationToken);
@@ -71,7 +91,7 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
 
         if (exception.InnerException is DbException dbException
             && string.Equals(dbException.GetType().Name, "SqliteException", StringComparison.Ordinal)
-            && dbException.GetType().GetProperty("SqliteErrorCode")?.GetValue(dbException) is 19)
+            && dbException.GetType().GetProperty("SqliteExtendedErrorCode")?.GetValue(dbException) is 1555 or 2067)
         {
             return true;
         }
@@ -79,21 +99,73 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
         return false;
     }
 
+    public bool IsForeignKeyViolation(DbUpdateException exception)
+    {
+        if (exception.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.ForeignKeyViolation
+            })
+        {
+            return true;
+        }
+
+        if (exception.InnerException is DbException dbException
+            && string.Equals(dbException.GetType().Name, "SqliteException", StringComparison.Ordinal)
+            && dbException.GetType().GetProperty("SqliteExtendedErrorCode")?.GetValue(dbException) is 787)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public Task LockOrderRowAsync(int orderId, CancellationToken cancellationToken = default)
+    {
+        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql || Database.CurrentTransaction is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM orders WHERE id = {orderId} FOR UPDATE",
+            cancellationToken);
+    }
+
+    public Task LockRoleRowAsync(string normalizedRoleName, CancellationToken cancellationToken = default)
+    {
+        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql || Database.CurrentTransaction is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM asp_net_roles WHERE normalized_name = {normalizedRoleName} FOR UPDATE",
+            cancellationToken);
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
+        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (isNpgsql)
+        {
+            modelBuilder.HasPostgresExtension("btree_gist");
+        }
+
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationContext).Assembly);
 
-        ConfigureConcurrencyTokens(modelBuilder);
+        ConfigureConcurrencyTokens(modelBuilder, isNpgsql);
         ConfigureProviderSpecificConverters(modelBuilder);
     }
 
-    private void ConfigureConcurrencyTokens(ModelBuilder modelBuilder)
+    private static void ConfigureConcurrencyTokens(ModelBuilder modelBuilder, bool isNpgsql)
     {
-        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
-
+        ConfigureVersion<Dish>(modelBuilder, isNpgsql);
         ConfigureVersion<Ingredient>(modelBuilder, isNpgsql);
+        ConfigureVersion<MenuPlan>(modelBuilder, isNpgsql);
         ConfigureVersion<Place>(modelBuilder, isNpgsql);
         ConfigureVersion<Reservation>(modelBuilder, isNpgsql);
         ConfigureVersion<Order>(modelBuilder, isNpgsql);

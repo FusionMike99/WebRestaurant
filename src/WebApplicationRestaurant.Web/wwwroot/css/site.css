@@ -20,3 +20,23 @@ body {
   width: 100%;
   line-height: 56px;
 }
+
+.col-w-3 {
+  width: 3rem;
+}
+
+.col-w-4 {
+  width: 4rem;
+}
+
+.col-w-14 {
+  width: 14rem;
+}
+
+.col-w-15 {
+  width: 15rem;
+}
+
+.col-w-16 {
+  width: 16rem;
+}

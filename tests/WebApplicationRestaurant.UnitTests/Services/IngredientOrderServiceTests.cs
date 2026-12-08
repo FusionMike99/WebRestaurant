@@ -370,4 +370,54 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
             await Assert.That(afterSecond.Count).IsEqualTo(14.5m);
         }
     }
+
+    [Test]
+    public async Task CreateOrderAsync_WithIdempotencyKey_DeduplicatesOrdersAndValidatesDateRange()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
+
+        var tooOldDate = await fixture.Service.CreateOrderAsync(fixture.Clock.Today.AddDays(-8), fixture.Cooker.Id, Guid.NewGuid());
+        var tooFarDate = await fixture.Service.CreateOrderAsync(fixture.Clock.Today.AddYears(1).AddDays(1), fixture.Cooker.Id, Guid.NewGuid());
+
+        var key = Guid.NewGuid();
+        var first = await fixture.Service.CreateOrderAsync(fixture.Clock.Today, fixture.Cooker.Id, key);
+        await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
+        var duplicate = await fixture.Service.CreateOrderAsync(fixture.Clock.Today, fixture.Cooker.Id, key);
+
+        var overLimit = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, 100_000.001m);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(tooOldDate.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(tooFarDate.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(first.IsSuccess).IsTrue();
+            await Assert.That(duplicate.IsSuccess).IsTrue();
+            await Assert.That(duplicate.Value).IsEqualTo(first.Value);
+            await Assert.That(overLimit.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
+
+    [Test]
+    public async Task CloseOrderAndReplenishStockAsync_RejectsArchivedIngredientAndStockOverflow()
+    {
+        var fixture = await CreateFixtureAsync();
+        var archivedIngOrderId = await CreatePotatoOrderAsync(fixture);
+        fixture.Ingredient.IsArchived = true;
+        await db.Context.SaveChangesAsync();
+
+        var archivedResult = await fixture.Service.CloseOrderAndReplenishStockAsync(archivedIngOrderId);
+
+        fixture.Ingredient.IsArchived = false;
+        fixture.Ingredient.Count = Ingredient.MaxStockCount - 1m;
+        await db.Context.SaveChangesAsync();
+
+        var overflowResult = await fixture.Service.CloseOrderAndReplenishStockAsync(archivedIngOrderId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(archivedResult.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(overflowResult.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
 }

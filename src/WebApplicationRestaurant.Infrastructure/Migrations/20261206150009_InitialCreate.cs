@@ -7,11 +7,14 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace WebApplicationRestaurant.Infrastructure.Migrations;
 
 /// <inheritdoc />
-public partial class _20261205073738_InitialCreate : Migration
+public partial class _20261206150009_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AlterDatabase()
+            .Annotation("Npgsql:PostgresExtension:btree_gist", ",,");
+
         migrationBuilder.CreateTable(
             name: "asp_net_roles",
             columns: table => new
@@ -116,7 +119,8 @@ public partial class _20261205073738_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 plan_start_date = table.Column<DateOnly>(type: "date", nullable: false),
-                plan_end_date = table.Column<DateOnly>(type: "date", nullable: false)
+                plan_end_date = table.Column<DateOnly>(type: "date", nullable: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -256,11 +260,13 @@ public partial class _20261205073738_InitialCreate : Migration
                 order_date = table.Column<DateOnly>(type: "date", nullable: false),
                 status = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
                 user_id = table.Column<string>(type: "text", nullable: false),
+                idempotency_key = table.Column<Guid>(type: "uuid", nullable: true),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
                 table.PrimaryKey("pk_order_ingredients", x => x.id);
+                table.CheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)");
                 table.ForeignKey(
                     name: "fk_order_ingredients_users_user_id",
                     column: x => x.user_id,
@@ -300,7 +306,8 @@ public partial class _20261205073738_InitialCreate : Migration
                 cost = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
                 category_id = table.Column<int>(type: "integer", nullable: false),
                 dish_unit_id = table.Column<int>(type: "integer", nullable: false),
-                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
+                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -358,12 +365,15 @@ public partial class _20261205073738_InitialCreate : Migration
                 status = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
                 place_id = table.Column<int>(type: "integer", nullable: false),
                 user_id = table.Column<string>(type: "text", nullable: false),
+                idempotency_key = table.Column<Guid>(type: "uuid", nullable: true),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
                 table.PrimaryKey("pk_orders", x => x.id);
                 table.CheckConstraint("ck_orders_amount_non_negative", "amount >= 0");
+                table.CheckConstraint("ck_orders_finish_time_status", "(status = 1 AND finish_time IS NULL) OR (status IN (2, 3) AND finish_time IS NOT NULL)");
+                table.CheckConstraint("ck_orders_status_valid", "status IN (1, 2, 3)");
                 table.ForeignKey(
                     name: "fk_orders_places_place_id",
                     column: x => x.place_id,
@@ -520,6 +530,7 @@ public partial class _20261205073738_InitialCreate : Migration
             {
                 table.PrimaryKey("pk_order_items", x => new { x.order_id, x.dish_id });
                 table.CheckConstraint("ck_order_items_count_positive", "count > 0");
+                table.CheckConstraint("ck_order_items_status_valid", "status IN (1, 2, 3)");
                 table.CheckConstraint("ck_order_items_unit_price_non_negative", "unit_price >= 0");
                 table.ForeignKey(
                     name: "fk_order_items_asp_net_users_cooker_user_id",
@@ -570,7 +581,9 @@ public partial class _20261205073738_InitialCreate : Migration
         migrationBuilder.CreateIndex(
             name: "email_index",
             table: "asp_net_users",
-            column: "normalized_email");
+            column: "normalized_email",
+            unique: true,
+            filter: "normalized_email IS NOT NULL");
 
         migrationBuilder.CreateIndex(
             name: "user_name_index",
@@ -582,14 +595,12 @@ public partial class _20261205073738_InitialCreate : Migration
             name: "ix_categories_name",
             table: "categories",
             column: "name",
-            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_dish_units_name",
             table: "dish_units",
             column: "name",
-            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -606,14 +617,12 @@ public partial class _20261205073738_InitialCreate : Migration
             name: "ix_dishes_name",
             table: "dishes",
             column: "name",
-            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
             name: "ix_ingredient_units_name",
             table: "ingredient_units",
             column: "name",
-            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -625,7 +634,6 @@ public partial class _20261205073738_InitialCreate : Migration
             name: "ix_ingredients_name",
             table: "ingredients",
             column: "name",
-            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -644,9 +652,11 @@ public partial class _20261205073738_InitialCreate : Migration
             column: "create_date");
 
         migrationBuilder.CreateIndex(
-            name: "ix_order_ingredients_status",
+            name: "ix_order_ingredients_idempotency_key",
             table: "order_ingredients",
-            column: "status");
+            column: "idempotency_key",
+            unique: true,
+            filter: "idempotency_key IS NOT NULL");
 
         migrationBuilder.CreateIndex(
             name: "ix_order_ingredients_user_id",
@@ -673,6 +683,13 @@ public partial class _20261205073738_InitialCreate : Migration
             table: "order_items",
             columns: new[] { "order_id", "dish_id" },
             filter: "status <> 3");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_orders_idempotency_key",
+            table: "orders",
+            column: "idempotency_key",
+            unique: true,
+            filter: "idempotency_key IS NOT NULL");
 
         migrationBuilder.CreateIndex(
             name: "ix_orders_open_create_time_id",
@@ -722,8 +739,6 @@ public partial class _20261205073738_InitialCreate : Migration
             table: "schedules",
             columns: new[] { "user_id", "working_date" },
             unique: true);
-
-        migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS btree_gist;");
 
         migrationBuilder.Sql(
             """
@@ -835,5 +850,8 @@ public partial class _20261205073738_InitialCreate : Migration
 
         migrationBuilder.DropTable(
             name: "asp_net_users");
+
+        migrationBuilder.AlterDatabase()
+            .OldAnnotation("Npgsql:PostgresExtension:btree_gist", ",,");
     }
 }

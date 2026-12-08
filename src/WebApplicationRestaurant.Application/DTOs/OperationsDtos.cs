@@ -23,6 +23,8 @@ public sealed class CreateOrderDto
     [Range(1, int.MaxValue, ErrorMessage = "Оберіть столик.")]
     [Display(Name = "Столик")]
     public int PlaceId { get; set; }
+
+    public Guid? IdempotencyKey { get; set; }
 }
 
 public sealed record OrderListItemDto(
@@ -56,6 +58,7 @@ public sealed record OrderDetailsDto(
 {
     public bool CanCancel =>
         Status == CustomerOrderStatus.Open
+        && Items.Count > 0
         && Items.All(i => i.Status == DishPreparationStatus.Awaiting);
 }
 
@@ -75,6 +78,8 @@ public sealed class CreateIngredientOrderDto
     [DataType(DataType.Date)]
     [Display(Name = "Дата замовлення")]
     public DateOnly? OrderDate { get; set; }
+
+    public Guid? IdempotencyKey { get; set; }
 }
 
 public sealed record IngredientOrderListItemDto(

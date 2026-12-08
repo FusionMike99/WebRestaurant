@@ -114,7 +114,17 @@ public sealed class IngredientsController(
     [HttpPost, ActionName("Delete")]
     public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
     {
-        await ingredientService.ArchiveOrDeleteAsync(id, cancellationToken);
+        var result = await ingredientService.ArchiveOrDeleteAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
         return RedirectToAction(nameof(Index));
     }
 

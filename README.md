@@ -10,13 +10,14 @@ The solution (`WebApplicationRestaurant.slnx`) follows a layered Clean Architect
 
 ```text
 WebRestaurant/
-├── Directory.Build.props                    # Shared net11.0 & strict nullable settings
+├── Directory.Build.props                    # Shared net11.0, Version, & strict nullable settings
+├── Directory.Packages.props                 # Central Package Management (CPM)
 ├── global.json                              # Native Microsoft.Testing.Platform runner config
 ├── CodeCoverage.xml                         # Coverage exclusions (Migrations, Razor, generated code)
 ├── WebApplicationRestaurant.slnx
-├── Dockerfile                               # Multi-stage non-root container image
-├── docker-compose.yml                       # Local stack: PostgreSQL 17 + Redis 7 + Web
-├── docker-compose.telemetry.yml             # Optional standalone .NET Aspire Dashboard
+├── Dockerfile                               # Multi-stage non-root container image + HEALTHCHECK
+├── docker-compose.yml                       # Local stack: PostgreSQL 17 + Redis 7 + Web (loopback-bound)
+├── docker-compose.telemetry.yml             # Optional standalone .NET Aspire Dashboard (loopback-bound)
 ├── .github/workflows/ci.yml                 # GitHub Actions CI (restore, build, test, TRX, coverage)
 ├── src/
 │   ├── WebApplicationRestaurant.Domain/         # Entities, workflow enums, role/policy constants
@@ -31,27 +32,27 @@ WebRestaurant/
 ## Features by Role
 
 - **IS Administrator (`adminIS` — `Areas/Administration`)**
-  - Manage categories, dish/ingredient units (with soft-archive protection), dishes, and recipes with ingredient quantities
+  - Manage categories, dish/ingredient units (with soft-archive protection), dishes (`xmin` concurrency), and recipes with ingredient quantities
   - Manage ingredient inventory and close ingredient procurement orders (atomically replenishing stock)
-  - Manage users (preserving distinct login/email, token-based admin password reset) and Identity roles
+  - Manage users (preserving distinct login/email, token-based admin password reset, `ConcurrencyStamp` optimistic concurrency) and Identity roles
 - **Restaurant Administrator (`adminRes` — `Areas/RestaurantAdministration`)**
-  - Manage non-overlapping date-ranged menu plans and dish assignments
+  - Manage non-overlapping date-ranged menu plans (`xmin` concurrency + GiST exclusion) and dish assignments
   - Manage waiter shift schedules and table assignments
-  - Manage restaurant hall tables (`Places`) with protection against archiving tables with open orders or active bookings
+  - Manage restaurant hall tables (`Places`) with protection against archiving tables with open orders, schedules, or active future bookings
 - **Waiter (`waiter` — `Areas/Waiter`)**
   - View today's assigned tables on the home dashboard (supports multi-role accounts)
   - View hall tables and manage multi-slot table reservations with cancellation history (GiST non-overlapping 2-hour slots)
-  - Take customer orders on any active table with active `MenuPlan` validation, user-scoped async session cart, and server-side price/total calculation
+  - Take customer orders on any active table with active `MenuPlan` validation, user-scoped async session cart, idempotency key deduplication, and server-side price/total calculation
   - Track kitchen preparation progress, cancel unstarted (`Awaiting`) orders, and close completed orders (ownership-enforced)
 - **Cook (`cooker` — `Areas/Cooker`)**
   - View dish tech cards (recipes) and advance ordered dish preparation statuses (`Awaiting` → `Accepted` → `Ready`) with state-machine validation, cook assignment enforcement, and atomic ingredient stock deduction on `Accepted`
-  - Submit ingredient procurement orders via user-scoped async session cart
+  - Submit ingredient procurement orders via user-scoped async session cart and idempotency key deduplication
 
 ## Tech Stack
 
 - **Framework:** ASP.NET Core 11 MVC (`net11.0`, C# 15, strict nullable reference types)
-- **Data Access:** EF Core 11.0.0 + PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` `snake_case`, `numeric` money/quantities, `date`/`timestamptz`, `xmin` optimistic concurrency, `UNIQUE`/`CHECK`/GiST constraints)
-- **Security:** ASP.NET Core Identity (strong password policy + account lockout), `FallbackPolicy`, per-Area role policies, global `AutoValidateAntiforgeryTokenAttribute`, POST-only state mutations, security headers (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`)
+- **Data Access:** EF Core 11.0.0 + PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` `snake_case`, `numeric` money/quantities, `date`/`timestamptz`, `xmin` optimistic concurrency, `UNIQUE`/`CHECK`/GiST `btree_gist` constraints, `DataProtectionKeys` persisted in PostgreSQL)
+- **Security:** ASP.NET Core Identity (strong password policy + account lockout), `FallbackPolicy`, per-Area role policies, global `AutoValidateAntiforgeryTokenAttribute`, POST-only state mutations, strict CSP (`style-src 'self'` without `'unsafe-inline'`), `Cache-Control: no-store` on authenticated responses, SlidingWindow + optional Redis distributed login rate limiting, configurable `ForwardedHeaders`, certificate-encrypted Data Protection keys in non-Development
 - **Frontend:** Razor Views, Bootstrap 5.3.3, jQuery 3.7.1, jQuery Validation 1.21.0 (`MapStaticAssets()`)
 - **Caching & Session:** Optional Redis (`ConnectionStrings:Redis`) with automatic `DistributedMemoryCache` fallback
 - **Observability & Ops:** OpenTelemetry (logs, traces, metrics, opt-in OTLP), PII-free `[LoggerMessage]` events, `/health/live` & `/health/ready` endpoints
@@ -64,14 +65,17 @@ WebRestaurant/
 - [PostgreSQL](https://www.postgresql.org/) 15+ (or Docker via `docker compose up`)
 - [Docker](https://www.docker.com/) (optional, for local stack / Aspire Dashboard)
 
-### 1. Configure Connection Strings
+### 1. Configure Connection Strings & Data Protection
 
-`src/WebApplicationRestaurant.Web/appsettings.Development.json` provides a default local PostgreSQL connection string. For non-development environments, supply credentials via User Secrets or environment variables:
+`src/WebApplicationRestaurant.Web/appsettings.Development.json` provides a default local PostgreSQL connection string. For non-development environments, supply credentials, `AllowedHosts`, trusted proxy CIDRs (`ForwardedHeaders`), and a Data Protection certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateBase64` + `DataProtection:CertificatePassword`):
 
 ```bash
 export ConnectionStrings__DefaultConnection="Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=<secret>"
-# Optional Redis distributed session store:
+export ConnectionStrings__MigrationsConnection="Host=localhost;Port=5432;Database=dbrestaurant;Username=migrator;Password=<secret>"
+# Optional Redis distributed session store & login rate limiting:
 export ConnectionStrings__Redis="localhost:6379"
+export DataProtection__CertificatePath="/certs/dataprotection.pfx"
+export DataProtection__CertificatePassword="<secret>"
 ```
 
 ### 2. Apply Migrations & Seed Data
@@ -82,7 +86,7 @@ dotnet ef database update \
   --project src/WebApplicationRestaurant.Infrastructure/WebApplicationRestaurant.Infrastructure.csproj \
   --startup-project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj
 
-# Or as a one-shot init job (applies migrations + seeds reference data & roles)
+# Or as a one-shot init job (applies migrations + seeds reference data & roles; uses MigrationsConnection when set)
 dotnet run --project src/WebApplicationRestaurant.Web/WebApplicationRestaurant.Web.csproj -- --migrate
 ```
 

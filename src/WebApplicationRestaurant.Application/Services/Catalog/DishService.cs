@@ -12,6 +12,7 @@ public interface IDishService
 {
     Task<PagedResult<DishListItemDto>> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<DishDetailsDto?> GetDetailsAsync(int id, CancellationToken cancellationToken = default);
+    Task<DishDetailsDto?> GetDetailsAsync(int id, bool includeArchived, CancellationToken cancellationToken = default);
     Task<DishEditDto?> GetForEditAsync(int id, CancellationToken cancellationToken = default);
     Task<Result<int>> CreateAsync(DishEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> UpdateAsync(DishEditDto dto, CancellationToken cancellationToken = default);
@@ -52,10 +53,16 @@ public sealed class DishService(
         return new PagedResult<DishListItemDto>(items, normalizedPage, normalizedSize, totalCount);
     }
 
-    public async Task<DishDetailsDto?> GetDetailsAsync(int id, CancellationToken cancellationToken = default) =>
+    public Task<DishDetailsDto?> GetDetailsAsync(int id, CancellationToken cancellationToken = default) =>
+        GetDetailsAsync(id, includeArchived: false, cancellationToken);
+
+    public async Task<DishDetailsDto?> GetDetailsAsync(
+        int id,
+        bool includeArchived,
+        CancellationToken cancellationToken = default) =>
         await context.Dishes
             .AsNoTracking()
-            .Where(d => d.Id == id && !d.IsArchived)
+            .Where(d => d.Id == id && (includeArchived || !d.IsArchived))
             .Select(d => new DishDetailsDto(
                 d.Id,
                 d.Name,
@@ -80,6 +87,7 @@ public sealed class DishService(
             .Select(d => new DishEditDto
             {
                 Id = d.Id,
+                Version = d.Version,
                 Name = d.Name,
                 Weight = d.Weight,
                 Cost = d.Cost,
@@ -139,6 +147,8 @@ public sealed class DishService(
             return validation;
         }
 
+        context.SetOriginalVersion(dish, dto.Version);
+
         dish.Name = dto.Name.Trim();
         dish.Weight = dto.Weight;
         dish.Cost = dto.Cost;
@@ -148,6 +158,10 @@ public sealed class DishService(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("Страва була змінена іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
@@ -184,7 +198,18 @@ public sealed class DishService(
             context.Dishes.Remove(dish);
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("Страва була змінена іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            return Result.Conflict("Страва щойно була використана в замовленні. Оновіть сторінку та повторіть дію для архівації.");
+        }
 
         var op = isOrdered ? "archived" : "deleted";
         logger.CatalogOperationCompleted(nameof(Dish), id, op);
@@ -214,15 +239,17 @@ public sealed class DishService(
         }
 
         var existingByIngredient = dish.RecipeItems.ToDictionary(r => r.IngredientId, r => r.Quantity);
+        var existingIds = existingByIngredient.Keys.ToList();
 
         var allIngredients = await context.Ingredients
             .AsNoTracking()
-            .Where(i => !i.IsArchived)
+            .Where(i => !i.IsArchived || existingIds.Contains(i.Id))
             .OrderBy(i => i.Name)
             .Select(i => new
             {
                 i.Id,
                 i.Name,
+                i.IsArchived,
                 UnitName = i.IngredientUnit.Name
             })
             .ToListAsync(cancellationToken);
@@ -236,6 +263,7 @@ public sealed class DishService(
                 IngredientId = i.Id,
                 IngredientName = i.Name,
                 UnitName = i.UnitName,
+                IsArchivedIngredient = i.IsArchived,
                 IsSelected = existingByIngredient.ContainsKey(i.Id),
                 Quantity = existingByIngredient.TryGetValue(i.Id, out var qty) ? qty : 1m
             }).ToList()
@@ -256,15 +284,16 @@ public sealed class DishService(
         }
 
         var selectedItems = items.Where(i => i.IsSelected).ToList();
-        if (selectedItems.Any(i => !i.Quantity.HasValue || i.Quantity.Value <= 0))
+        if (selectedItems.Any(i => !i.Quantity.HasValue || i.Quantity.Value <= 0 || i.Quantity.Value > 100000m))
         {
-            return Result.ValidationError("Кількість інгредієнта в рецепті має бути більшою за 0.");
+            return Result.ValidationError("Кількість інгредієнта в рецепті має бути від 0.001 до 100000.");
         }
 
+        var existingIds = dish.RecipeItems.Select(r => r.IngredientId).ToHashSet();
         var selectedIds = selectedItems.Select(i => i.IngredientId).Distinct().ToList();
         var validIngredientIds = (await context.Ingredients
             .AsNoTracking()
-            .Where(i => !i.IsArchived && selectedIds.Contains(i.Id))
+            .Where(i => (!i.IsArchived || existingIds.Contains(i.Id)) && selectedIds.Contains(i.Id))
             .Select(i => i.Id)
             .ToListAsync(cancellationToken)).ToHashSet();
 
@@ -280,7 +309,6 @@ public sealed class DishService(
             existing.Quantity = desiredMap[existing.IngredientId];
         }
 
-        var existingIds = dish.RecipeItems.Select(r => r.IngredientId).ToHashSet();
         foreach (var (ingredientId, quantity) in desiredMap)
         {
             if (!existingIds.Contains(ingredientId))
@@ -334,8 +362,9 @@ public sealed class DishService(
             errors.Add("Обрана одиниця виміру не існує.");
         }
 
+        var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Dishes.AsNoTracking()
-            .AnyAsync(d => !d.IsArchived && d.Id != excludeId && d.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(d => !d.IsArchived && d.Id != excludeId && d.Name.ToLower() == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Страва з назвою «{name}» вже існує.");

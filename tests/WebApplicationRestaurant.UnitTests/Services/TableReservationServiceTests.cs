@@ -170,6 +170,19 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
 
         var firstCancel = await service.CancelReservationAsync(booking1.Value);
         var secondCancel = await service.CancelReservationAsync(booking1.Value);
+        var expiredReservation = new Reservation
+        {
+            PlaceId = place.Value,
+            ReserverName = "Минулий",
+            ReserveTime = BaseClock.AddHours(-3),
+            ReserveEndTime = BaseClock.AddHours(-1),
+            IsActive = true,
+            CreatedAt = BaseClock.AddDays(-1)
+        };
+        db.Context.Reservations.Add(expiredReservation);
+        await db.Context.SaveChangesAsync();
+        var cancelExpired = await service.CancelReservationAsync(expiredReservation.Id);
+
         var details = await service.GetPlaceDetailsAsync(place.Value);
 
         await Assert.That(details).IsNotNull();
@@ -177,8 +190,11 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
         using (Assert.Multiple())
         {
             await Assert.That(firstCancel.IsSuccess).IsTrue();
+            await Assert.That(firstCancel.Value).IsEqualTo(place.Value);
             await Assert.That(secondCancel.Status).IsEqualTo(ResultStatus.ValidationError);
-            await Assert.That(details!.Reservations.TotalCount).IsEqualTo(2);
+            await Assert.That(cancelExpired.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(details!.ActiveFutureReservationsCount).IsEqualTo(1);
+            await Assert.That(details.Reservations.TotalCount).IsEqualTo(3);
             await Assert.That(details.Reservations.Items).Contains(r => r.Id == booking1.Value && !r.IsActive);
             await Assert.That(details.Reservations.Items).Contains(r => r.Id == booking2.Value && r.IsActive);
         }
@@ -236,7 +252,7 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
 
         db.Context.Orders.AddRange(
             new Order { CreateTime = BaseClock, PlaceId = placeWithOpenOrder.Id, UserId = waiter.Id, Amount = 100m, Status = CustomerOrderStatus.Open },
-            new Order { CreateTime = BaseClock, PlaceId = placeWithClosedOrder.Id, UserId = waiter.Id, Amount = 100m, Status = CustomerOrderStatus.Closed });
+            new Order { CreateTime = BaseClock, FinishTime = BaseClock.AddMinutes(30), PlaceId = placeWithClosedOrder.Id, UserId = waiter.Id, Amount = 100m, Status = CustomerOrderStatus.Closed });
         db.Context.Reservations.Add(
             new Reservation { PlaceId = placeWithActiveBooking.Id, ReserverName = "Андрій", ReserveTime = FirstSlotUtc, ReserveEndTime = FirstSlotUtc.AddHours(2), IsActive = true, CreatedAt = BaseClock });
         await db.Context.SaveChangesAsync();

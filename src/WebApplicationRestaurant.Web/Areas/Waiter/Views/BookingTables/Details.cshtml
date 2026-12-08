@@ -36,14 +36,19 @@ else
             <tbody>
                 @foreach (var reservation in Model.Reservations.Items)
                 {
+                    var isCurrentActive = reservation.IsActive && reservation.ReserveEndTime >= RestaurantClock.UtcNow;
                     <tr>
                         <td>@reservation.ReserverName</td>
                         <td>@RestaurantClock.ToRestaurantTime(reservation.ReserveTime).ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@RestaurantClock.ToRestaurantTime(reservation.CreatedAt).ToString("dd.MM.yyyy HH:mm")</td>
                         <td>
-                            @if (reservation.IsActive)
+                            @if (isCurrentActive)
                             {
                                 <span class="badge bg-success">Активне</span>
+                            }
+                            else if (reservation.IsActive)
+                            {
+                                <span class="badge bg-secondary">Завершено</span>
                             }
                             else
                             {
@@ -51,7 +56,7 @@ else
                             }
                         </td>
                         <td class="text-end">
-                            @if (reservation.IsActive)
+                            @if (isCurrentActive)
                             {
                                 <form asp-action="CancelReservation" method="post" class="d-inline">
                                     <input type="hidden" name="reservationId" value="@reservation.Id" />

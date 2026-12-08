@@ -113,7 +113,17 @@ public abstract class LookupControllerBase<TEntity>(ILookupService<TEntity> look
     [HttpPost, ActionName("Delete")]
     public async Task<IActionResult> DeleteConfirmed(int id, CancellationToken cancellationToken)
     {
-        await lookupService.ArchiveOrDeleteAsync(id, cancellationToken);
+        var result = await lookupService.ArchiveOrDeleteAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
         return RedirectToAction(nameof(Index));
     }
 }

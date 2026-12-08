@@ -37,6 +37,8 @@ public sealed class HomeIndexViewModel
 
 public sealed class OrderCheckoutViewModel
 {
+    public Guid? IdempotencyKey { get; set; }
+
     [Range(1, int.MaxValue, ErrorMessage = "Оберіть столик.")]
     [Display(Name = "Столик")]
     public int PlaceId { get; set; }
@@ -47,6 +49,8 @@ public sealed class OrderCheckoutViewModel
 
 public sealed class IngredientOrderCheckoutViewModel
 {
+    public Guid? IdempotencyKey { get; set; }
+
     [Required(ErrorMessage = "Дата замовлення є обов'язковою.")]
     [DataType(DataType.Date)]
     [Display(Name = "Дата замовлення")]

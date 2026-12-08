@@ -64,23 +64,28 @@ public sealed class BookingTablesController(
     [HttpPost]
     public async Task<IActionResult> BookTable(CreateReservationDto model, CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid)
+        if (ModelState.IsValid)
         {
-            return View(model);
+            var result = await tableReservationService.BookTableAsync(model, cancellationToken);
+            if (result.Status == ResultStatus.NotFound)
+            {
+                return NotFound();
+            }
+
+            if (result.IsSuccess)
+            {
+                return RedirectToAction(nameof(Details), new { id = model.PlaceId });
+            }
+
+            ModelState.AddResultErrors(result);
         }
 
-        var result = await tableReservationService.BookTableAsync(model, cancellationToken);
-        if (result.Status == ResultStatus.NotFound)
+        var place = await tableReservationService.GetPlaceForEditAsync(model.PlaceId, cancellationToken);
+        if (place is not null)
         {
-            return NotFound();
+            model.TableNumber = place.Number;
         }
 
-        if (result.IsSuccess)
-        {
-            return RedirectToAction(nameof(Details), new { id = model.PlaceId });
-        }
-
-        ModelState.AddResultErrors(result);
         return View(model);
     }
 
@@ -96,8 +101,9 @@ public sealed class BookingTablesController(
         if (!result.IsSuccess && result.Errors.Count > 0)
         {
             TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+            return RedirectToAction(nameof(Details), new { id = placeId });
         }
 
-        return RedirectToAction(nameof(Details), new { id = placeId });
+        return RedirectToAction(nameof(Details), new { id = result.Value });
     }
 }

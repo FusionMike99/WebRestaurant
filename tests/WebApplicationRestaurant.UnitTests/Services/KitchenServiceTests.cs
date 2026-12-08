@@ -209,7 +209,8 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
         var insufficient = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Accepted, cookerId);
         var stockAfterReject = await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == beef.Id);
 
-        beef.Count = 2.0m;
+        var reloadedBeef = await db.Context.Ingredients.SingleAsync(i => i.Id == beef.Id);
+        reloadedBeef.Count = 2.0m;
         await db.Context.SaveChangesAsync();
 
         var accepted = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Accepted, cookerId);
@@ -239,6 +240,7 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
 
         var order = await db.Context.Orders.SingleAsync(o => o.Id == orderId);
         order.Status = CustomerOrderStatus.Closed;
+        order.FinishTime = new DateTimeOffset(2026, 11, 30, 12, 30, 0, TimeSpan.Zero);
         await db.Context.SaveChangesAsync();
         var closedOrderResult = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Ready, cookerId);
 

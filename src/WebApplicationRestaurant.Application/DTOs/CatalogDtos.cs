@@ -40,6 +40,7 @@ public sealed record DishDetailsDto(
 public sealed class DishEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Required(ErrorMessage = "Назва страви є обов'язковою.")]
     [StringLength(150, MinimumLength = 1, ErrorMessage = "Довжина назви має бути від 1 до 150 символів.")]
@@ -68,6 +69,7 @@ public sealed class RecipeItemInputDto : IValidatableObject
     public int IngredientId { get; set; }
     public string IngredientName { get; set; } = string.Empty;
     public string UnitName { get; set; } = string.Empty;
+    public bool IsArchivedIngredient { get; set; }
     public bool IsSelected { get; set; }
 
     [Display(Name = "Кількість")]

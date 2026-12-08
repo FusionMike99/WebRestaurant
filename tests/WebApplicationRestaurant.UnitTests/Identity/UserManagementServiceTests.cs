@@ -9,6 +9,7 @@ using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Domain.Constants;
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Domain.Enums;
+using WebApplicationRestaurant.Infrastructure.Identity;
 using WebApplicationRestaurant.UnitTests.TestInfrastructure;
 
 namespace WebApplicationRestaurant.UnitTests.Identity;
@@ -664,7 +665,7 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
     {
         var waiterId = await CreateSeedUserAsync("locked_waiter", "lw@test.local", "Олег", "Заблокований", roles: [AppRoles.Waiter]);
         var user = await fixture.UserManager.FindByIdAsync(waiterId);
-        await fixture.UserManager.SetLockoutEndDateAsync(user!, DateTimeOffset.UtcNow.AddMinutes(10));
+        await fixture.UserManager.SetLockoutEndDateAsync(user!, fixture.TimeProvider.GetUtcNow().AddMinutes(10));
 
         var service = fixture.CreateService();
         var isWaiter = await service.IsWaiterAsync(waiterId);
@@ -678,6 +679,73 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
             await Assert.That(notWaiter).IsFalse();
             await Assert.That(unlockResult.IsSuccess).IsTrue();
             await Assert.That(reloaded!.LockoutEnd).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task UpdateAsync_RejectsStaleConcurrencyStamp()
+    {
+        var userId = await CreateSeedUserAsync("stamp_user", "stamp@test.local", "Петро", "Степовий");
+        var service = fixture.CreateService();
+
+        var conflict = await service.UpdateUserAsync(new UserEditDto
+        {
+            Id = userId,
+            ConcurrencyStamp = "stale-stamp-value",
+            UserName = "stamp_user",
+            Email = "stamp@test.local",
+            Name = "Петро",
+            Surname = "Новий"
+        });
+
+        await Assert.That(conflict.Status).IsEqualTo(ResultStatus.Conflict);
+    }
+
+    [Test]
+    public async Task UpdateUserRolesAsync_RejectsUnknownRoleAndRollsBackOnIdentityFailure()
+    {
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.Waiter));
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.Cooker));
+        var userId = await CreateSeedUserAsync("role_user", "role@test.local", "Ірина", "Коваль", roles: [AppRoles.Waiter]);
+
+        var service = fixture.CreateService();
+        var unknownResult = await service.UpdateUserRolesAsync(userId, ["non_existent_role"], "actor-1");
+
+        var failingAddService = fixture.CreateService(userManagerOverride: CreateFailingUserManager(failAddToRoles: true));
+        var failAddResult = await failingAddService.UpdateUserRolesAsync(userId, [AppRoles.Cooker], "actor-1");
+        var rolesAfterRollback = await fixture.UserManager.GetRolesAsync((await fixture.UserManager.FindByIdAsync(userId))!);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(unknownResult.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(failAddResult.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(rolesAfterRollback).Contains(AppRoles.Waiter);
+            await Assert.That(rolesAfterRollback).DoesNotContain(AppRoles.Cooker);
+        }
+    }
+
+    [Test]
+    public async Task CreateUserAsync_FailureLogsContainOnlyErrorCodesAndNoPii()
+    {
+        var capturingLogger = new MessageCapturingLogger<UserManagementService>();
+        var service = fixture.CreateService(loggerOverride: capturingLogger);
+
+        await service.CreateUserAsync(new CreateUserDto
+        {
+            UserName = "secret_pii_login",
+            Email = "secret_pii@restaurant.local",
+            Name = "Таємний",
+            Surname = "Користувач",
+            Password = "123" // fails password policy
+        });
+
+        await Assert.That(capturingLogger.Messages).IsNotEmpty();
+        using (Assert.Multiple())
+        {
+            await Assert.That(capturingLogger.Messages.Any(m => m.Contains("PasswordTooShort", StringComparison.Ordinal))).IsTrue();
+            await Assert.That(capturingLogger.Messages.Any(m =>
+                m.Contains("secret_pii_login", StringComparison.OrdinalIgnoreCase) ||
+                m.Contains("secret_pii@restaurant.local", StringComparison.OrdinalIgnoreCase))).IsFalse();
         }
     }
 
@@ -706,6 +774,19 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
             fixture.ScopeServices.GetRequiredService<ILookupNormalizer>(),
             fixture.ScopeServices.GetRequiredService<IdentityErrorDescriber>(),
             NullLogger<RoleManager<IdentityRole>>.Instance);
+
+    private sealed class MessageCapturingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
 
     private sealed class FailingUserManager(
         IUserStore<User> store,

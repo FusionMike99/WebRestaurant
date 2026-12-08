@@ -9,6 +9,7 @@ public class Dish
     public int CategoryId { get; set; }
     public int DishUnitId { get; set; }
     public bool IsArchived { get; set; }
+    public uint Version { get; set; }
 
     public Category Category { get; set; } = null!;
     public DishUnit DishUnit { get; set; } = null!;
@@ -19,6 +20,8 @@ public class Dish
 
 public class Ingredient
 {
+    public const decimal MaxStockCount = 999_999_999.999m;
+
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public decimal Count { get; set; }
@@ -36,6 +39,11 @@ public class Ingredient
         if (quantity <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(quantity), "Replenishment quantity must be positive.");
+        }
+
+        if (Count > MaxStockCount - quantity)
+        {
+            throw new InvalidOperationException("Ingredient stock exceeds maximum supported capacity.");
         }
 
         Count += quantity;

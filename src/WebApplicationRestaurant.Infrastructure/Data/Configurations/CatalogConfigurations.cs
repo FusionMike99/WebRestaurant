@@ -16,7 +16,6 @@ public sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
-            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -33,7 +32,6 @@ public sealed class DishUnitConfiguration : IEntityTypeConfiguration<DishUnit>
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
-            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -50,7 +48,6 @@ public sealed class IngredientUnitConfiguration : IEntityTypeConfiguration<Ingre
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
-            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -79,7 +76,6 @@ public sealed class DishConfiguration : IEntityTypeConfiguration<Dish>
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
-            .IsUnique()
             .HasFilter("is_archived = false");
 
         entity.HasOne(d => d.Category)
@@ -112,7 +108,6 @@ public sealed class IngredientConfiguration : IEntityTypeConfiguration<Ingredien
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
-            .IsUnique()
             .HasFilter("is_archived = false");
 
         entity.HasOne(i => i.IngredientUnit)

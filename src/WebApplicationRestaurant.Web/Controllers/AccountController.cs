@@ -22,24 +22,29 @@ public sealed class AccountController(
     [HttpPost]
     [AllowAnonymous]
     [EnableRateLimiting("login")]
-    public async Task<IActionResult> Login(LoginViewModel model)
+    public async Task<IActionResult> Login(LoginViewModel model, CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
         {
             return View(model);
         }
 
-        var result = await signInManager.PasswordSignInAsync(
-            model.UserName,
-            model.Password,
-            model.RememberMe,
-            lockoutOnFailure: true);
+        var user = await userManager.FindByNameAsync(model.UserName);
+        var result = user is null
+            ? Microsoft.AspNetCore.Identity.SignInResult.Failed
+            : await signInManager.PasswordSignInAsync(
+                user,
+                model.Password,
+                model.RememberMe,
+                lockoutOnFailure: true);
 
         if (result.Succeeded)
         {
+            await HttpContext.Session.LoadAsync(cancellationToken);
             HttpContext.Session.Clear();
-            var user = await userManager.FindByNameAsync(model.UserName);
-            logger.UserLoginSucceeded(user?.Id ?? "unknown");
+            await HttpContext.Session.CommitAsync(cancellationToken);
+
+            logger.UserLoginSucceeded(user!.Id);
             RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", "succeeded"));
 
             if (!string.IsNullOrEmpty(model.ReturnUrl) && Url.IsLocalUrl(model.ReturnUrl))
@@ -53,20 +58,19 @@ public sealed class AccountController(
         logger.UserLoginFailed(result.IsLockedOut, result.IsNotAllowed);
         RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", result.IsLockedOut ? "locked_out" : "failed"));
 
-        ModelState.AddModelError(
-            string.Empty,
-            result.IsLockedOut
-                ? "Обліковий запис тимчасово заблоковано через багаторазові невдалі спроби входу. Спробуйте пізніше."
-                : "Неправильний логін або пароль.");
-
+        ModelState.AddModelError(string.Empty, "Неправильний логін або пароль.");
         return View(model);
     }
 
     [HttpPost]
-    public async Task<IActionResult> Logout()
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";
+        await HttpContext.Session.LoadAsync(cancellationToken);
         HttpContext.Session.Clear();
+        await HttpContext.Session.CommitAsync(cancellationToken);
+        Response.Cookies.Delete(".WebRestaurant.Session");
+
         await signInManager.SignOutAsync();
         logger.UserLoggedOut(userId);
         return RedirectToAction("Login", "Account");

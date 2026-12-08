@@ -163,6 +163,19 @@ public sealed class IngredientService(
             return Result.NotFound();
         }
 
+        var inAwaitingOrder = await context.OrderItems
+            .AsNoTracking()
+            .AnyAsync(
+                oi => oi.Status == Domain.Enums.DishPreparationStatus.Awaiting
+                      && oi.Order.Status == Domain.Enums.CustomerOrderStatus.Open
+                      && oi.Dish.RecipeItems.Any(r => r.IngredientId == id),
+                cancellationToken);
+        if (inAwaitingOrder)
+        {
+            return Result.ValidationError(
+                "Неможливо видалити або архівувати інгредієнт, поки він входить до відкритих замовлень, що очікують приготування.");
+        }
+
         var isReferenced = await context.OrderIngredientsItems.AsNoTracking().AnyAsync(x => x.IngredientId == id, cancellationToken)
             || await context.RecipeItems.AsNoTracking().AnyAsync(x => x.IngredientId == id, cancellationToken);
 
@@ -175,7 +188,18 @@ public sealed class IngredientService(
             context.Ingredients.Remove(ingredient);
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Conflict("Інгредієнт був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            return Result.Conflict("Інгредієнт щойно був доданий до рецепта або замовлення. Оновіть сторінку та повторіть дію для архівації.");
+        }
 
         var op = isReferenced ? "archived" : "deleted";
         logger.CatalogOperationCompleted(nameof(Ingredient), id, op);
@@ -211,8 +235,9 @@ public sealed class IngredientService(
             errors.Add("Обрана одиниця виміру не існує.");
         }
 
+        var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Ingredients.AsNoTracking()
-            .AnyAsync(i => !i.IsArchived && i.Id != excludeId && i.Name.ToLower() == name.ToLower(), cancellationToken);
+            .AnyAsync(i => !i.IsArchived && i.Id != excludeId && i.Name.ToLower() == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Інгредієнт з назвою «{name}» вже існує.");

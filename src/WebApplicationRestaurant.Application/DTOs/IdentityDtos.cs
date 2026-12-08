@@ -21,6 +21,7 @@ public sealed class CreateUserDto
     public string UserName { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Email є обов'язковим.")]
+    [StringLength(256, ErrorMessage = "Довжина email не може перевищувати 256 символів.")]
     [EmailAddress(ErrorMessage = "Некоректна адреса електронної пошти.")]
     [Display(Name = "Email")]
     public string Email { get; set; } = string.Empty;
@@ -47,12 +48,15 @@ public sealed class UserEditDto
     [Required]
     public string Id { get; set; } = string.Empty;
 
+    public string? ConcurrencyStamp { get; set; }
+
     [Required(ErrorMessage = "Логін є обов'язковим.")]
     [StringLength(64, MinimumLength = 3, ErrorMessage = "Логін має містити від 3 до 64 символів.")]
     [Display(Name = "Логін")]
     public string UserName { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Email є обов'язковим.")]
+    [StringLength(256, ErrorMessage = "Довжина email не може перевищувати 256 символів.")]
     [EmailAddress(ErrorMessage = "Некоректна адреса електронної пошти.")]
     [Display(Name = "Email")]
     public string Email { get; set; } = string.Empty;

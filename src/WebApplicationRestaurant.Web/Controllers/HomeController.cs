@@ -42,6 +42,7 @@ public sealed class HomeController(
     public IActionResult Privacy() => View();
 
     [AllowAnonymous]
+    [IgnoreAntiforgeryToken]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
@@ -50,7 +51,7 @@ public sealed class HomeController(
         if (exceptionFeature is not null)
         {
             logger.UnhandledException(exceptionFeature.Error, exceptionFeature.Path, requestId);
-            Activity.Current?.SetStatus(ActivityStatusCode.Error, exceptionFeature.Error.Message);
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, exceptionFeature.Error.GetType().Name);
         }
 
         return View(new ErrorViewModel { RequestId = requestId });

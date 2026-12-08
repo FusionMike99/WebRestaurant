@@ -31,8 +31,45 @@ public sealed class WebMiddlewareTests
             await Assert.That(context.Response.Headers["Permissions-Policy"].ToString())
                 .IsEqualTo("geolocation=(), microphone=(), camera=()");
             await Assert.That(context.Response.Headers["Content-Security-Policy"].ToString())
-                .Contains("frame-ancestors 'none'");
+                .Contains("frame-ancestors 'none'")
+                .And.Contains("style-src 'self'")
+                .And.DoesNotContain("'unsafe-inline'");
+            await Assert.That(context.Response.Headers.ContainsKey("Cache-Control")).IsFalse();
         }
+    }
+
+    [Test]
+    public async Task SecurityHeadersMiddleware_AuthenticatedNonStaticResponse_SetsNoStoreCacheControl()
+    {
+        var middleware = new SecurityHeadersMiddleware(_ => Task.CompletedTask);
+        var context = new DefaultHttpContext
+        {
+            Request = { Path = "/Waiter/Ordering" },
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "u1")], "TestAuth"))
+        };
+
+        await middleware.InvokeAsync(context);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(context.Response.Headers["Cache-Control"].ToString()).IsEqualTo("no-store, no-cache");
+            await Assert.That(context.Response.Headers["Pragma"].ToString()).IsEqualTo("no-cache");
+        }
+    }
+
+    [Test]
+    public async Task SecurityHeadersMiddleware_AuthenticatedStaticAsset_DoesNotSetNoStoreCacheControl()
+    {
+        var middleware = new SecurityHeadersMiddleware(_ => Task.CompletedTask);
+        var context = new DefaultHttpContext
+        {
+            Request = { Path = "/css/site.css" },
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "u1")], "TestAuth"))
+        };
+
+        await middleware.InvokeAsync(context);
+
+        await Assert.That(context.Response.Headers.ContainsKey("Cache-Control")).IsFalse();
     }
 
     [Test]
@@ -116,6 +153,21 @@ public sealed class WebMiddlewareTests
             await Assert.That(scope!.Count).IsEqualTo(1);
             await Assert.That(scope["RequestId"]).IsEqualTo("anon-trace-99");
         }
+    }
+
+    [Test]
+    public async Task TelemetryContextMiddleware_HealthAndStaticPaths_SkipScopeAllocation()
+    {
+        var logger = new ScopeCapturingLogger<TelemetryContextMiddleware>();
+        var middleware = new TelemetryContextMiddleware(_ => Task.CompletedTask, logger);
+
+        var healthContext = new DefaultHttpContext { Request = { Path = "/health/live" } };
+        var staticContext = new DefaultHttpContext { Request = { Path = "/lib/bootstrap/dist/css/bootstrap.min.css" } };
+
+        await middleware.InvokeAsync(healthContext);
+        await middleware.InvokeAsync(staticContext);
+
+        await Assert.That(logger.LastScope).IsNull();
     }
 
     private sealed class ScopeCapturingLogger<T> : ILogger<T>

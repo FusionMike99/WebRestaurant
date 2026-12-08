@@ -127,23 +127,29 @@ public sealed class UsersController(IUserManagementService userManagementService
     [HttpPost]
     public async Task<IActionResult> ChangePassword(AdminResetPasswordDto model, CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid)
+        if (ModelState.IsValid)
         {
-            return View(model);
+            var result = await userManagementService.ResetPasswordAsync(model, cancellationToken);
+            if (result.Status == ResultStatus.NotFound)
+            {
+                return NotFound();
+            }
+
+            if (result.IsSuccess)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            ModelState.AddResultErrors(result);
         }
 
-        var result = await userManagementService.ResetPasswordAsync(model, cancellationToken);
-        if (result.Status == ResultStatus.NotFound)
+        var user = await userManagementService.GetUserForEditAsync(model.Id, cancellationToken);
+        if (user is null)
         {
             return NotFound();
         }
 
-        if (result.IsSuccess)
-        {
-            return RedirectToAction(nameof(Index));
-        }
-
-        ModelState.AddResultErrors(result);
+        model.UserName = user.UserName;
         return View(model);
     }
 }

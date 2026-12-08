@@ -83,6 +83,7 @@ public sealed class UserManagementService(
             : new UserEditDto
             {
                 Id = user.Id,
+                ConcurrencyStamp = user.ConcurrencyStamp,
                 UserName = user.UserName ?? string.Empty,
                 Email = user.Email ?? string.Empty,
                 Name = user.Name,
@@ -92,12 +93,15 @@ public sealed class UserManagementService(
 
     public async Task<IReadOnlyList<WaiterOptionDto>> GetWaitersAsync(CancellationToken cancellationToken = default)
     {
-        var waiters = await userManager.GetUsersInRoleAsync(AppRoles.Waiter);
-        return waiters
-            .OrderBy(w => w.Surname)
-            .ThenBy(w => w.Name)
-            .Select(w => new WaiterOptionDto(w.Id, $"{w.Name} {w.Surname}"))
-            .ToList();
+        var normalizedWaiter = AppRoles.Waiter.ToUpperInvariant();
+        return await (
+            from u in context.Users.AsNoTracking()
+            join ur in context.UserRoles.AsNoTracking() on u.Id equals ur.UserId
+            join r in context.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where r.NormalizedName == normalizedWaiter
+            orderby u.Surname, u.Name, u.Id
+            select new WaiterOptionDto(u.Id, u.Name + " " + u.Surname))
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<bool> IsWaiterAsync(string userId, CancellationToken cancellationToken = default)
@@ -125,7 +129,17 @@ public sealed class UserManagementService(
             Surname = dto.Surname.Trim()
         };
 
-        var result = await userManager.CreateAsync(user, dto.Password);
+        IdentityResult result;
+        try
+        {
+            result = await userManager.CreateAsync(user, dto.Password);
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            logger.UserCreateFailed("UniqueConstraintViolation");
+            return Result<string>.ValidationError("Користувач з таким логіном або email вже існує.");
+        }
+
         if (result.Succeeded)
         {
             logger.UserCreated(user.Id);
@@ -134,7 +148,7 @@ public sealed class UserManagementService(
         }
 
         var errors = result.Errors.Select(e => e.Description).ToList();
-        logger.UserCreateFailed(string.Join("; ", errors));
+        logger.UserCreateFailed(string.Join("; ", result.Errors.Select(e => e.Code)));
         return Result<string>.ValidationError(errors);
     }
 
@@ -146,21 +160,63 @@ public sealed class UserManagementService(
             return Result.NotFound("Користувача не знайдено.");
         }
 
-        user.UserName = dto.UserName.Trim();
-        user.Email = dto.Email.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.ConcurrencyStamp))
+        {
+            if (!string.Equals(user.ConcurrencyStamp, dto.ConcurrencyStamp, StringComparison.Ordinal))
+            {
+                logger.UserUpdateFailed(user.Id, "ConcurrencyFailure");
+                return Result.Conflict("Дані користувача були змінені іншим адміністратором. Оновіть сторінку та спробуйте ще раз.");
+            }
+
+            context.Entry(user).Property(u => u.ConcurrencyStamp).OriginalValue = dto.ConcurrencyStamp;
+        }
+
+        var trimmedUserName = dto.UserName.Trim();
+        var trimmedEmail = dto.Email.Trim();
+        var identityChanged = !string.Equals(user.UserName, trimmedUserName, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(user.Email, trimmedEmail, StringComparison.OrdinalIgnoreCase);
+
+        user.UserName = trimmedUserName;
+        user.Email = trimmedEmail;
         user.Name = dto.Name.Trim();
         user.Surname = dto.Surname.Trim();
 
-        var result = await userManager.UpdateAsync(user);
+        IdentityResult result;
+        try
+        {
+            result = await userManager.UpdateAsync(user);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.UserUpdateFailed(user.Id, "ConcurrencyFailure");
+            return Result.Conflict("Дані користувача були змінені іншим адміністратором. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
+        {
+            logger.UserUpdateFailed(user.Id, "UniqueConstraintViolation");
+            return Result.ValidationError("Користувач з таким логіном або email вже існує.");
+        }
+
         if (result.Succeeded)
         {
+            if (identityChanged)
+            {
+                await userManager.UpdateSecurityStampAsync(user);
+            }
+
             logger.UserUpdated(user.Id);
             RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "user_updated"));
             return Result.Ok();
         }
 
+        if (result.Errors.Any(e => string.Equals(e.Code, "ConcurrencyFailure", StringComparison.Ordinal)))
+        {
+            logger.UserUpdateFailed(user.Id, "ConcurrencyFailure");
+            return Result.Conflict("Дані користувача були змінені іншим адміністратором. Оновіть сторінку та спробуйте ще раз.");
+        }
+
         var errors = result.Errors.Select(e => e.Description).ToList();
-        logger.UserUpdateFailed(user.Id, string.Join("; ", errors));
+        logger.UserUpdateFailed(user.Id, string.Join("; ", result.Errors.Select(e => e.Code)));
         return Result.ValidationError(errors);
     }
 
@@ -174,38 +230,55 @@ public sealed class UserManagementService(
             return Result.ValidationError("Неможливо видалити власний обліковий запис.");
         }
 
-        var user = await userManager.FindByIdAsync(id);
-        if (user is null)
+        return await context.ExecuteInTransactionAsync(async ct =>
         {
-            return Result.NotFound("Користувача не знайдено.");
-        }
+            await context.LockRoleRowAsync(AppRoles.AdminIS.ToUpperInvariant(), ct);
 
-        if (await IsLastAdminISAsync(id, cancellationToken))
-        {
-            return Result.ValidationError("У системі має залишатися щонайменше один адміністратор ІС.");
-        }
+            var user = await userManager.FindByIdAsync(id);
+            if (user is null)
+            {
+                return Result.NotFound("Користувача не знайдено.");
+            }
 
-        var hasBusinessRecords = await context.Orders.AsNoTracking().AnyAsync(o => o.UserId == id, cancellationToken)
-            || await context.OrderIngredients.AsNoTracking().AnyAsync(o => o.UserId == id, cancellationToken)
-            || await context.Schedules.AsNoTracking().AnyAsync(s => s.UserId == id, cancellationToken);
+            if (await IsLastAdminISAsync(id, ct))
+            {
+                return Result.ValidationError("У системі має залишатися щонайменше один адміністратор ІС.");
+            }
 
-        if (hasBusinessRecords)
-        {
-            return Result.ValidationError(
-                "Неможливо видалити користувача, оскільки існують пов'язані замовлення або графіки робіт.");
-        }
+            var hasBusinessRecords = await context.Orders.AsNoTracking().AnyAsync(o => o.UserId == id, ct)
+                || await context.OrderIngredients.AsNoTracking().AnyAsync(o => o.UserId == id, ct)
+                || await context.Schedules.AsNoTracking().AnyAsync(s => s.UserId == id, ct)
+                || await context.OrderItems.AsNoTracking().AnyAsync(oi => oi.CookerUserId == id, ct);
 
-        var result = await userManager.DeleteAsync(user);
-        if (result.Succeeded)
-        {
-            logger.UserDeleted(user.Id);
-            RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "user_deleted"));
-            return Result.Ok();
-        }
+            if (hasBusinessRecords)
+            {
+                return Result.ValidationError(
+                    "Неможливо видалити користувача, оскільки існують пов'язані замовлення, позиції кухні або графіки робіт.");
+            }
 
-        var errors = result.Errors.Select(e => e.Description).ToList();
-        logger.UserDeleteFailed(user.Id, string.Join("; ", errors));
-        return Result.ValidationError(errors);
+            IdentityResult result;
+            try
+            {
+                result = await userManager.DeleteAsync(user);
+            }
+            catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+            {
+                logger.UserDeleteFailed(user.Id, "ForeignKeyViolation");
+                return Result.ValidationError(
+                    "Неможливо видалити користувача, оскільки існують пов'язані замовлення, позиції кухні або графіки робіт.");
+            }
+
+            if (result.Succeeded)
+            {
+                logger.UserDeleted(user.Id);
+                RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "user_deleted"));
+                return Result.Ok();
+            }
+
+            var errors = result.Errors.Select(e => e.Description).ToList();
+            logger.UserDeleteFailed(user.Id, string.Join("; ", result.Errors.Select(e => e.Code)));
+            return Result.ValidationError(errors);
+        }, cancellationToken);
     }
 
     public async Task<Result> ResetPasswordAsync(AdminResetPasswordDto dto, CancellationToken cancellationToken = default)
@@ -220,14 +293,13 @@ public sealed class UserManagementService(
         var result = await userManager.ResetPasswordAsync(user, resetToken, dto.NewPassword);
         if (result.Succeeded)
         {
-            await userManager.UpdateSecurityStampAsync(user);
             logger.UserPasswordChanged(user.Id);
             RestaurantTelemetry.AdminUserEvents.Add(1, new KeyValuePair<string, object?>("action", "password_reset"));
             return Result.Ok();
         }
 
         var errors = result.Errors.Select(e => e.Description).ToList();
-        logger.UserPasswordChangeFailed(user.Id, string.Join("; ", errors));
+        logger.UserPasswordChangeFailed(user.Id, string.Join("; ", result.Errors.Select(e => e.Code)));
         return Result.ValidationError(errors);
     }
 
@@ -280,7 +352,7 @@ public sealed class UserManagementService(
         }
 
         var errors = result.Errors.Select(e => e.Description).ToList();
-        logger.RoleCreateFailed(trimmed, string.Join("; ", errors));
+        logger.RoleCreateFailed(trimmed, string.Join("; ", result.Errors.Select(e => e.Code)));
         return Result.ValidationError(errors);
     }
 
@@ -340,19 +412,46 @@ public sealed class UserManagementService(
         string? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
-        var user = await userManager.FindByIdAsync(userId);
-        if (user is null)
-        {
-            return Result.NotFound("Користувача не знайдено.");
-        }
-
         return await context.ExecuteInTransactionAsync(async ct =>
         {
-            var currentRoles = await userManager.GetRolesAsync(user);
-            var desiredRoles = roles.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct(StringComparer.Ordinal).ToList();
+            await context.LockRoleRowAsync(AppRoles.AdminIS.ToUpperInvariant(), ct);
 
-            var addedRoles = desiredRoles.Except(currentRoles, StringComparer.Ordinal).ToList();
-            var removedRoles = currentRoles.Except(desiredRoles, StringComparer.Ordinal).ToList();
+            var user = await userManager.FindByIdAsync(userId);
+            if (user is null)
+            {
+                return Result.NotFound("Користувача не знайдено.");
+            }
+
+            var requestedRoles = roles
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var validRolesByName = (await roleManager.Roles
+                .AsNoTracking()
+                .Where(r => r.Name != null)
+                .Select(r => r.Name!)
+                .ToListAsync(ct))
+                .ToDictionary(name => name, StringComparer.OrdinalIgnoreCase);
+
+            var unknownRoles = requestedRoles
+                .Where(r => !validRolesByName.ContainsKey(r))
+                .ToList();
+            if (unknownRoles.Count > 0)
+            {
+                return Result.ValidationError($"Невідомі ролі: {string.Join(", ", unknownRoles)}.");
+            }
+
+            var desiredRoles = requestedRoles
+                .Select(r => validRolesByName[r])
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var currentRoles = await userManager.GetRolesAsync(user);
+
+            var addedRoles = desiredRoles.Except(currentRoles, StringComparer.OrdinalIgnoreCase).ToList();
+            var removedRoles = currentRoles.Except(desiredRoles, StringComparer.OrdinalIgnoreCase).ToList();
 
             if (removedRoles.Contains(AppRoles.AdminIS, StringComparer.OrdinalIgnoreCase)
                 && await IsLastAdminISAsync(userId, ct))

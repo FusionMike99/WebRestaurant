@@ -23,7 +23,7 @@ else
                 <tr>
                     <th>Страва</th>
                     <th class="text-end">Ціна за одиницю</th>
-                    <th style="width: 15rem;">Кількість</th>
+                    <th class="col-w-15">Кількість</th>
                     <th class="text-end">Сума</th>
                     <th class="text-end">Дії</th>
                 </tr>
@@ -41,6 +41,7 @@ else
                                        name="newCount"
                                        value="@item.Quantity"
                                        min="1"
+                                       max="1000"
                                        step="1"
                                        class="form-control form-control-sm"
                                        aria-label="Кількість для @item.DishName" />

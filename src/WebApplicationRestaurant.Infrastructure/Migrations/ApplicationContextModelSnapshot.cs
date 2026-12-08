@@ -16,7 +16,7 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205073738_InitialCreate";
+    public override string LastMigrationId => "20261206150009_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -25,6 +25,7 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
             .HasAnnotation("ProductVersion", "11.0.0")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+        NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "btree_gist");
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
         modelBuilder.Entity("DishMenuPlan", b =>
@@ -277,7 +278,6 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasName("pk_categories");
 
                 b.HasIndex("Name")
-                    .IsUnique()
                     .HasDatabaseName("ix_categories_name")
                     .HasFilter("is_archived = false");
 
@@ -318,6 +318,12 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(150)")
                     .HasColumnName("name");
 
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.Property<decimal>("Weight")
                     .HasPrecision(12, 3)
                     .HasColumnType("numeric(12,3)")
@@ -333,7 +339,6 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_dishes_dish_unit_id");
 
                 b.HasIndex("Name")
-                    .IsUnique()
                     .HasDatabaseName("ix_dishes_name")
                     .HasFilter("is_archived = false");
 
@@ -370,7 +375,6 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasName("pk_dish_units");
 
                 b.HasIndex("Name")
-                    .IsUnique()
                     .HasDatabaseName("ix_dish_units_name")
                     .HasFilter("is_archived = false");
 
@@ -424,7 +428,6 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_ingredients_ingredient_unit_id");
 
                 b.HasIndex("Name")
-                    .IsUnique()
                     .HasDatabaseName("ix_ingredients_name")
                     .HasFilter("is_archived = false");
 
@@ -459,7 +462,6 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasName("pk_ingredient_units");
 
                 b.HasIndex("Name")
-                    .IsUnique()
                     .HasDatabaseName("ix_ingredient_units_name")
                     .HasFilter("is_archived = false");
 
@@ -482,6 +484,12 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly>("PlanStartDate")
                     .HasColumnType("date")
                     .HasColumnName("plan_start_date");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
 
                 b.HasKey("Id")
                     .HasName("pk_menu_plans");
@@ -519,6 +527,10 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("finish_time");
 
+                b.Property<Guid?>("IdempotencyKey")
+                    .HasColumnType("uuid")
+                    .HasColumnName("idempotency_key");
+
                 b.Property<int>("PlaceId")
                     .HasColumnType("integer")
                     .HasColumnName("place_id");
@@ -543,6 +555,11 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("pk_orders");
 
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasDatabaseName("ix_orders_idempotency_key")
+                    .HasFilter("idempotency_key IS NOT NULL");
+
                 b.HasIndex("PlaceId")
                     .HasDatabaseName("ix_orders_place_id");
 
@@ -556,6 +573,10 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.ToTable("orders", t =>
                     {
                         t.HasCheckConstraint("ck_orders_amount_non_negative", "amount >= 0");
+
+                        t.HasCheckConstraint("ck_orders_finish_time_status", "(status = 1 AND finish_time IS NULL) OR (status IN (2, 3) AND finish_time IS NOT NULL)");
+
+                        t.HasCheckConstraint("ck_orders_status_valid", "status IN (1, 2, 3)");
                     });
             });
 
@@ -571,6 +592,10 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("CreateDate")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("create_date");
+
+                b.Property<Guid?>("IdempotencyKey")
+                    .HasColumnType("uuid")
+                    .HasColumnName("idempotency_key");
 
                 b.Property<DateOnly>("OrderDate")
                     .HasColumnType("date")
@@ -599,13 +624,18 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.HasIndex("CreateDate")
                     .HasDatabaseName("ix_order_ingredients_create_date");
 
-                b.HasIndex("Status")
-                    .HasDatabaseName("ix_order_ingredients_status");
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasDatabaseName("ix_order_ingredients_idempotency_key")
+                    .HasFilter("idempotency_key IS NOT NULL");
 
                 b.HasIndex("UserId")
                     .HasDatabaseName("ix_order_ingredients_user_id");
 
-                b.ToTable("order_ingredients");
+                b.ToTable("order_ingredients", t =>
+                    {
+                        t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)");
+                    });
             });
 
         modelBuilder.Entity("WebApplicationRestaurant.Domain.Entities.OrderIngredientsItem", b =>
@@ -690,6 +720,8 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                 b.ToTable("order_items", t =>
                     {
                         t.HasCheckConstraint("ck_order_items_count_positive", "count > 0");
+
+                        t.HasCheckConstraint("ck_order_items_status_valid", "status IN (1, 2, 3)");
 
                         t.HasCheckConstraint("ck_order_items_unit_price_non_negative", "unit_price >= 0");
                     });
@@ -932,7 +964,9 @@ partial class ApplicationContextModelSnapshot : ModelSnapshot
                     .HasName("pk_asp_net_users");
 
                 b.HasIndex("NormalizedEmail")
-                    .HasDatabaseName("email_index");
+                    .IsUnique()
+                    .HasDatabaseName("email_index")
+                    .HasFilter("normalized_email IS NOT NULL");
 
                 b.HasIndex("NormalizedUserName")
                     .IsUnique()

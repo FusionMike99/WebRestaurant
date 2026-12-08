@@ -19,6 +19,7 @@ public interface IIngredientOrderService
     Task ClearCartAsync(CancellationToken cancellationToken = default);
 
     Task<Result<int>> CreateOrderAsync(DateOnly? orderDate, string cookerUserId, CancellationToken cancellationToken = default);
+    Task<Result<int>> CreateOrderAsync(DateOnly? orderDate, string cookerUserId, Guid? idempotencyKey, CancellationToken cancellationToken = default);
     Task<PagedResult<IngredientOrderListItemDto>> GetOrdersPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<IngredientOrderDetailsDto?> GetOrderDetailsAsync(int orderId, CancellationToken cancellationToken = default);
     Task<Result> CloseOrderAndReplenishStockAsync(int orderId, CancellationToken cancellationToken = default);
@@ -30,6 +31,8 @@ public sealed class IngredientOrderService(
     IRestaurantClock clock,
     ILogger<IngredientOrderService> logger) : IIngredientOrderService
 {
+    public const decimal MaxIngredientQuantity = 100_000m;
+
     public async Task<IReadOnlyList<IngredientCartItemViewDto>> GetCartViewAsync(CancellationToken cancellationToken = default)
     {
         var entries = await cartService.GetItemsAsync(CartService.IngredientOrderCartKey, cancellationToken);
@@ -46,7 +49,7 @@ public sealed class IngredientOrderService(
             .ToDictionaryAsync(i => i.Id, cancellationToken);
 
         return entries
-            .Where(e => e.Quantity > 0 && ingredients.ContainsKey(e.ItemId))
+            .Where(e => e.Quantity > 0 && e.Quantity <= MaxIngredientQuantity && ingredients.ContainsKey(e.ItemId))
             .Select(e =>
             {
                 var ing = ingredients[e.ItemId];
@@ -65,7 +68,12 @@ public sealed class IngredientOrderService(
             return Result.NotFound("Інгредієнт не знайдено.");
         }
 
-        return await cartService.AddOrIncrementAsync(CartService.IngredientOrderCartKey, ingredientId, 1m, cancellationToken);
+        return await cartService.AddOrIncrementAsync(
+            CartService.IngredientOrderCartKey,
+            ingredientId,
+            1m,
+            MaxIngredientQuantity,
+            cancellationToken);
     }
 
     public async Task<Result> UpdateCartItemQuantityAsync(int ingredientId, decimal newQuantity, CancellationToken cancellationToken = default)
@@ -75,7 +83,17 @@ public sealed class IngredientOrderService(
             return Result.ValidationError("Кількість інгредієнта має бути більшою за 0.");
         }
 
-        return await cartService.UpdateQuantityAsync(CartService.IngredientOrderCartKey, ingredientId, newQuantity, cancellationToken);
+        if (newQuantity > MaxIngredientQuantity)
+        {
+            return Result.ValidationError($"Кількість інгредієнта не може перевищувати {MaxIngredientQuantity:0.###}.");
+        }
+
+        return await cartService.UpdateQuantityAsync(
+            CartService.IngredientOrderCartKey,
+            ingredientId,
+            newQuantity,
+            MaxIngredientQuantity,
+            cancellationToken);
     }
 
     public Task RemoveFromCartAsync(int ingredientId, CancellationToken cancellationToken = default) =>
@@ -84,24 +102,52 @@ public sealed class IngredientOrderService(
     public Task ClearCartAsync(CancellationToken cancellationToken = default) =>
         cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
 
+    public Task<Result<int>> CreateOrderAsync(
+        DateOnly? orderDate,
+        string cookerUserId,
+        CancellationToken cancellationToken = default) =>
+        CreateOrderAsync(orderDate, cookerUserId, idempotencyKey: null, cancellationToken);
+
     public async Task<Result<int>> CreateOrderAsync(
         DateOnly? orderDate,
         string cookerUserId,
+        Guid? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
-        var entries = await cartService.GetItemsAsync(CartService.IngredientOrderCartKey, cancellationToken);
-
-        using var activity = RestaurantTelemetry.ActivitySource.StartActivity("IngredientOrder.Create");
-        activity?.SetTag("ingredient_order.items_count", entries.Count);
-
         if (string.IsNullOrWhiteSpace(cookerUserId))
         {
             return Result<int>.Forbidden("Не вдалося визначити кухаря.");
         }
 
+        if (idempotencyKey.HasValue)
+        {
+            var existingOrderId = await context.OrderIngredients
+                .AsNoTracking()
+                .Where(o => o.IdempotencyKey == idempotencyKey.Value && o.UserId == cookerUserId)
+                .Select(o => (int?)o.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (existingOrderId.HasValue)
+            {
+                await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
+                return Result<int>.Ok(existingOrderId.Value);
+            }
+        }
+
+        var entries = await cartService.GetItemsAsync(CartService.IngredientOrderCartKey, cancellationToken);
+
+        using var activity = RestaurantTelemetry.ActivitySource.StartActivity("IngredientOrder.Create");
+        activity?.SetTag("ingredient_order.items_count", entries.Count);
+
         if (!orderDate.HasValue)
         {
             return Result<int>.ValidationError("Дата замовлення є обов'язковою.");
+        }
+
+        var today = clock.Today;
+        if (orderDate.Value < today.AddDays(-7) || orderDate.Value > today.AddYears(1))
+        {
+            return Result<int>.ValidationError("Дата замовлення має бути в межах від 7 днів тому до 1 року вперед.");
         }
 
         if (entries.Count == 0)
@@ -110,10 +156,10 @@ public sealed class IngredientOrderService(
             return Result<int>.ValidationError("Кошик інгредієнтів порожній.");
         }
 
-        if (entries.Any(e => e.Quantity <= 0))
+        if (entries.Any(e => e.Quantity <= 0 || e.Quantity > MaxIngredientQuantity))
         {
             logger.IngredientOrderCreateValidationFailed(entries.Count, cookerUserId);
-            return Result<int>.ValidationError("Кількість кожного інгредієнта має бути більшою за 0.");
+            return Result<int>.ValidationError($"Кількість кожного інгредієнта має бути від 0.001 до {MaxIngredientQuantity:0.###}.");
         }
 
         var ingredientIds = entries.Select(e => e.ItemId).Distinct().ToList();
@@ -135,6 +181,7 @@ public sealed class IngredientOrderService(
             OrderDate = orderDate.Value,
             Status = IngredientOrderStatus.Open,
             UserId = cookerUserId,
+            IdempotencyKey = idempotencyKey,
             Items = entries.Select(e => new OrderIngredientsItem
             {
                 IngredientId = e.ItemId,
@@ -143,7 +190,26 @@ public sealed class IngredientOrderService(
         };
 
         context.OrderIngredients.Add(order);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (idempotencyKey.HasValue && context.IsUniqueOrExclusionViolation(ex))
+        {
+            var existingOrderId = await context.OrderIngredients
+                .AsNoTracking()
+                .Where(o => o.IdempotencyKey == idempotencyKey.Value && o.UserId == cookerUserId)
+                .Select(o => (int?)o.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (existingOrderId.HasValue)
+            {
+                await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
+                return Result<int>.Ok(existingOrderId.Value);
+            }
+
+            throw;
+        }
 
         await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
 
@@ -223,10 +289,28 @@ public sealed class IngredientOrderService(
                 return Result.ValidationError("Замовлення інгредієнтів вже закрито.");
             }
 
+            var archivedIngredients = order.Items
+                .Where(i => i.Ingredient.IsArchived)
+                .Select(i => i.Ingredient.Name)
+                .ToList();
+            if (archivedIngredients.Count > 0)
+            {
+                return Result.ValidationError(
+                    $"Неможливо поповнити архівні інгредієнти: {string.Join(", ", archivedIngredients)}.");
+            }
+
             var deliveryDate = clock.Today;
             foreach (var item in order.Items)
             {
-                item.Ingredient.Replenish(item.Count, deliveryDate);
+                try
+                {
+                    item.Ingredient.Replenish(item.Count, deliveryDate);
+                }
+                catch (InvalidOperationException)
+                {
+                    return Result.ValidationError(
+                        $"Залишок інгредієнта «{item.Ingredient.Name}» перевищує максимально допустиме значення ({Ingredient.MaxStockCount:0.###}).");
+                }
             }
 
             try
