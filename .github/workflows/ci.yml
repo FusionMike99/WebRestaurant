@@ -140,7 +140,7 @@ jobs:
                   print(f"| `{name}` | {line_rate:.1f}% | {branch_rate:.1f}% |")
               total_line = (total_lines_cov / total_lines_val * 100.0) if total_lines_val else 0.0
               total_branch = (total_branches_cov / total_branches_val * 100.0) if total_branches_val else 0.0
-              print(f"| **Total** | **{total_line:.1f}%** ({total_lines_cov}/{total_lines_val}) | **{total_branch:.1f}%** ({branches_cov}/{branches_val}) |")
+              print(f"| **Total** | **{total_line:.1f}%** ({total_lines_cov}/{total_lines_val}) | **{total_branch:.1f}%** ({total_branches_cov}/{total_branches_val}) |")
           PY
 
       - name: Upload test & coverage artifacts
