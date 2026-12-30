@@ -53,6 +53,7 @@ public static class EnumDisplayExtensions
         {
             IngredientOrderStatus.Open => "Відкрито",
             IngredientOrderStatus.Closed => "Закрито",
+            IngredientOrderStatus.Cancelled => "Скасовано",
             _ => status.ToString()
         };
 
@@ -61,6 +62,7 @@ public static class EnumDisplayExtensions
         {
             IngredientOrderStatus.Open => "bg-primary",
             IngredientOrderStatus.Closed => "bg-success",
+            IngredientOrderStatus.Cancelled => "bg-danger",
             _ => "bg-secondary"
         };
 }

@@ -28,6 +28,7 @@ else
                     <th>Ім'я</th>
                     <th>Прізвище</th>
                     <th>Ролі</th>
+                    <th>Статус</th>
                     <th class="text-end">Дії</th>
                 </tr>
             </thead>
@@ -52,11 +53,37 @@ else
                                 }
                             }
                         </td>
+                        <td>
+                            @if (!user.IsActive)
+                            {
+                                <span class="badge bg-danger">Деактивовано</span>
+                            }
+                            else if (user.IsLockedOut)
+                            {
+                                <span class="badge bg-warning text-dark">Заблоковано</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success">Активний</span>
+                            }
+                        </td>
                         <td class="text-end text-nowrap">
-                            @if (user.IsLockedOut)
+                            @if (user.IsActive && user.IsLockedOut)
                             {
                                 <form asp-action="Unlock" asp-route-id="@user.Id" method="post" class="d-inline">
                                     <button type="submit" class="btn btn-sm btn-outline-success">Розблокувати</button>
+                                </form>
+                            }
+                            @if (user.IsActive)
+                            {
+                                <form asp-action="Deactivate" asp-route-id="@user.Id" method="post" class="d-inline">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary">Деактивувати</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <form asp-action="Activate" asp-route-id="@user.Id" method="post" class="d-inline">
+                                    <button type="submit" class="btn btn-sm btn-outline-success">Активувати</button>
                                 </form>
                             }
                             <a asp-action="Edit" asp-route-id="@user.Id" class="btn btn-sm btn-outline-primary">Редагувати</a>

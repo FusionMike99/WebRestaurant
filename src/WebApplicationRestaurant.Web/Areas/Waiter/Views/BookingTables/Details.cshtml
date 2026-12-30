@@ -39,7 +39,15 @@ else
                     var isCurrentActive = reservation.IsActive && reservation.ReserveEndTime >= RestaurantClock.UtcNow;
                     <tr>
                         <td>@reservation.ReserverName</td>
-                        <td>@RestaurantClock.ToRestaurantTime(reservation.ReserveTime).ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            @RestaurantClock.ToRestaurantTime(reservation.ReserveTime).ToString("dd.MM.yyyy HH:mm")
+                            @if (reservation.ReserveBlockedUntil > reservation.ReserveEndTime)
+                            {
+                                <div class="text-muted small">
+                                    До @RestaurantClock.ToRestaurantTime(reservation.ReserveEndTime).ToString("HH:mm") (прибирання до @RestaurantClock.ToRestaurantTime(reservation.ReserveBlockedUntil).ToString("HH:mm"))
+                                </div>
+                            }
+                        </td>
                         <td>@RestaurantClock.ToRestaurantTime(reservation.CreatedAt).ToString("dd.MM.yyyy HH:mm")</td>
                         <td>
                             @if (isCurrentActive)

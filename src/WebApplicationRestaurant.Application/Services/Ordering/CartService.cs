@@ -38,29 +38,12 @@ public sealed class CartService(ISessionCartStore cartStore) : ICartService
         decimal maxQuantity,
         CancellationToken cancellationToken = default)
     {
-        if (itemId <= 0 || step <= 0 || maxQuantity <= 0 || step > maxQuantity)
+        if (itemId <= 0 || step <= 0 || maxQuantity <= 0 || step > maxQuantity || !QuantityValidation.HasValidPrecision(step, 3))
         {
             return Result.ValidationError("Некоректні параметри позиції кошика.");
         }
 
-        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
-        var index = entries.FindIndex(e => e.ItemId == itemId);
-        if (index >= 0)
-        {
-            if (entries[index].Quantity > maxQuantity - step)
-            {
-                return Result.ValidationError($"Кількість позиції в кошику не може перевищувати {maxQuantity:0.###}.");
-            }
-
-            entries[index] = entries[index] with { Quantity = entries[index].Quantity + step };
-        }
-        else
-        {
-            entries.Add(new CartEntryDto(itemId, step));
-        }
-
-        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
-        return Result.Ok();
+        return await cartStore.AddOrIncrementAsync(cartKey, itemId, step, maxQuantity, cancellationToken);
     }
 
     public Task<Result> UpdateQuantityAsync(
@@ -87,24 +70,16 @@ public sealed class CartService(ISessionCartStore cartStore) : ICartService
             return Result.ValidationError($"Кількість не може перевищувати {maxQuantity:0.###}.");
         }
 
-        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
-        var index = entries.FindIndex(e => e.ItemId == itemId);
-        if (index < 0)
+        if (!QuantityValidation.IsValidFractionalQuantity(newQuantity, maxQuantity))
         {
-            return Result.NotFound();
+            return Result.ValidationError($"Кількість має бути від {QuantityValidation.MinFractionalQuantity:0.###} до {maxQuantity:0.###} (не більше 3 знаків після коми).");
         }
 
-        entries[index] = entries[index] with { Quantity = newQuantity };
-        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
-        return Result.Ok();
+        return await cartStore.UpdateQuantityAsync(cartKey, itemId, newQuantity, maxQuantity, cancellationToken);
     }
 
-    public async Task RemoveAsync(string cartKey, int itemId, CancellationToken cancellationToken = default)
-    {
-        var entries = await cartStore.GetEntriesAsync(cartKey, cancellationToken);
-        entries.RemoveAll(e => e.ItemId == itemId);
-        await cartStore.SaveEntriesAsync(cartKey, entries, cancellationToken);
-    }
+    public Task RemoveAsync(string cartKey, int itemId, CancellationToken cancellationToken = default) =>
+        cartStore.RemoveItemAsync(cartKey, itemId, cancellationToken);
 
     public Task ClearAsync(string cartKey, CancellationToken cancellationToken = default) =>
         cartStore.ClearAsync(cartKey, cancellationToken);

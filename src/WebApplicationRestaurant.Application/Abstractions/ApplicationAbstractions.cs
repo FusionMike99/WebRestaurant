@@ -38,14 +38,24 @@ public interface IApplicationDbContext
 
     Task LockOrderRowAsync(int orderId, CancellationToken cancellationToken = default);
 
+    Task LockIngredientOrderRowAsync(int orderId, CancellationToken cancellationToken = default);
+
+    Task LockIngredientsAsync(IReadOnlyCollection<int> ingredientIds, CancellationToken cancellationToken = default);
+
     Task LockRoleRowAsync(string normalizedRoleName, CancellationToken cancellationToken = default);
+
+    void ClearChangeTracker();
 }
 
 public interface ISessionCartStore
 {
     Task<List<CartEntryDto>> GetEntriesAsync(string cartKey, CancellationToken cancellationToken = default);
     Task SaveEntriesAsync(string cartKey, IReadOnlyCollection<CartEntryDto> entries, CancellationToken cancellationToken = default);
+    Task<Result> AddOrIncrementAsync(string cartKey, int itemId, decimal step, decimal maxQuantity, CancellationToken cancellationToken = default);
+    Task<Result> UpdateQuantityAsync(string cartKey, int itemId, decimal newQuantity, decimal maxQuantity, CancellationToken cancellationToken = default);
+    Task RemoveItemAsync(string cartKey, int itemId, CancellationToken cancellationToken = default);
     Task ClearAsync(string cartKey, CancellationToken cancellationToken = default);
+    Task ClearForUserAsync(string userId, string cartKey, CancellationToken cancellationToken = default);
 }
 
 public interface IUserManagementService
@@ -57,6 +67,8 @@ public interface IUserManagementService
     Task<Result<string>> CreateUserAsync(CreateUserDto dto, CancellationToken cancellationToken = default);
     Task<Result> UpdateUserAsync(UserEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> DeleteUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default);
+    Task<Result> DeactivateUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default);
+    Task<Result> ActivateUserAsync(string id, CancellationToken cancellationToken = default);
     Task<Result> ResetPasswordAsync(AdminResetPasswordDto dto, CancellationToken cancellationToken = default);
     Task<Result> UnlockUserAsync(string id, CancellationToken cancellationToken = default);
 
@@ -64,5 +76,5 @@ public interface IUserManagementService
     Task<Result> CreateRoleAsync(string roleName, CancellationToken cancellationToken = default);
     Task<Result> DeleteRoleAsync(string roleId, CancellationToken cancellationToken = default);
     Task<UserRolesEditDto?> GetUserRolesAsync(string userId, CancellationToken cancellationToken = default);
-    Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default);
+    Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default, string? concurrencyStamp = null);
 }

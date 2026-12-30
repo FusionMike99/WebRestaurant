@@ -285,7 +285,6 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
             CreateTime = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
             PlaceId = place.Id,
             UserId = userId,
-            Amount = 100m,
             Status = CustomerOrderStatus.Open
         });
         await fixture.Context.SaveChangesAsync();
@@ -829,5 +828,95 @@ public sealed class UserManagementServiceTests(IdentityTestFixture fixture)
     {
         public override Task<IdentityResult> DeleteAsync(IdentityRole role) =>
             Task.FromResult(IdentityResult.Failed(new IdentityError { Description = "Simulated role delete failure." }));
+    }
+
+    [Test]
+    public async Task DeactivateAndActivateUserAsync_EnforceGuards_CleanSchedules_AndRotateSecurityStamp()
+    {
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.AdminIS));
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.Waiter));
+
+        var adminId = await CreateSeedUserAsync("only_admin", "only_admin@test.local", "Адмін", "Один");
+        var waiterId = await CreateSeedUserAsync("waiter_deact", "waiter_deact@test.local", "Офіціант", "Два");
+        await fixture.UserManager.AddToRoleAsync((await fixture.UserManager.FindByIdAsync(adminId))!, AppRoles.AdminIS);
+        var waiter = (await fixture.UserManager.FindByIdAsync(waiterId))!;
+        await fixture.UserManager.AddToRoleAsync(waiter, AppRoles.Waiter);
+        var initialStamp = waiter.SecurityStamp;
+
+        var pastDate = fixture.Clock.Today.AddDays(-1);
+        var todayDate = fixture.Clock.Today;
+        var futureDate = fixture.Clock.Today.AddDays(2);
+        fixture.Context.Schedules.AddRange(
+            new Schedule { UserId = waiterId, WorkingDate = pastDate },
+            new Schedule { UserId = waiterId, WorkingDate = todayDate },
+            new Schedule { UserId = waiterId, WorkingDate = futureDate });
+        await fixture.Context.SaveChangesAsync();
+
+        var service = fixture.CreateService();
+        var selfDeactivate = await service.DeactivateUserAsync(adminId, adminId);
+        var lastAdminDeactivate = await service.DeactivateUserAsync(adminId, "other-admin");
+        var deactivateOk = await service.DeactivateUserAsync(waiterId, adminId);
+
+        var reloadedWaiter = await fixture.UserManager.FindByIdAsync(waiterId);
+        var deactivatedIsActive = reloadedWaiter!.IsActive;
+        var deactivatedLockoutEnd = reloadedWaiter.LockoutEnd;
+        var deactivatedStamp = reloadedWaiter.SecurityStamp;
+        var remainingSchedules = await fixture.Context.Schedules.AsNoTracking()
+            .Where(s => s.UserId == waiterId)
+            .Select(s => s.WorkingDate)
+            .ToListAsync();
+        var isWaiterAfterDeactivate = await service.IsWaiterAsync(waiterId);
+
+        var activateOk = await service.ActivateUserAsync(waiterId);
+        var reactivatedWaiter = await fixture.UserManager.FindByIdAsync(waiterId);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(selfDeactivate.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(lastAdminDeactivate.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(deactivateOk.IsSuccess).IsTrue();
+            await Assert.That(deactivatedIsActive).IsFalse();
+            await Assert.That(deactivatedLockoutEnd).IsEqualTo(DateTimeOffset.MaxValue);
+            await Assert.That(deactivatedStamp).IsNotEqualTo(initialStamp);
+            await Assert.That(remainingSchedules).IsEquivalentTo([pastDate]);
+            await Assert.That(isWaiterAfterDeactivate).IsFalse();
+            await Assert.That(activateOk.IsSuccess).IsTrue();
+            await Assert.That(reactivatedWaiter!.IsActive).IsTrue();
+            await Assert.That(reactivatedWaiter.LockoutEnd).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task UpdateUserRolesAsync_DetectsStaleConcurrencyStamp_AndRemovesFutureWaiterSchedules()
+    {
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.Waiter));
+        await fixture.RoleManager.CreateAsync(new IdentityRole(AppRoles.Cooker));
+
+        var userId = await CreateSeedUserAsync("role_waiter", "rw@test.local", "Іван", "Ролі");
+        var user = (await fixture.UserManager.FindByIdAsync(userId))!;
+        await fixture.UserManager.AddToRoleAsync(user, AppRoles.Waiter);
+        var currentStamp = user.ConcurrencyStamp;
+
+        var todayDate = fixture.Clock.Today;
+        var tomorrowDate = fixture.Clock.Today.AddDays(1);
+        fixture.Context.Schedules.AddRange(
+            new Schedule { UserId = userId, WorkingDate = todayDate },
+            new Schedule { UserId = userId, WorkingDate = tomorrowDate });
+        await fixture.Context.SaveChangesAsync();
+
+        var service = fixture.CreateService();
+        var stale = await service.UpdateUserRolesAsync(userId, [AppRoles.Cooker], concurrencyStamp: "stale-stamp");
+        var updated = await service.UpdateUserRolesAsync(userId, [AppRoles.Cooker], concurrencyStamp: currentStamp);
+        var remainingSchedules = await fixture.Context.Schedules.AsNoTracking()
+            .Where(s => s.UserId == userId)
+            .Select(s => s.WorkingDate)
+            .ToListAsync();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(stale.Status).IsEqualTo(ResultStatus.Conflict);
+            await Assert.That(updated.IsSuccess).IsTrue();
+            await Assert.That(remainingSchedules).IsEquivalentTo([todayDate]);
+        }
     }
 }

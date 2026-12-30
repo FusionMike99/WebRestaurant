@@ -273,12 +273,89 @@ public sealed class DomainEntitiesTests
     }
 
     [Test]
-    public async Task Reservation_Cancel_SetsIsActiveToFalse()
+    public async Task Reservation_Cancel_SetsIsActiveToFalseAndAuditMetadata()
     {
-        var reservation = new Reservation { IsActive = true };
+        var cancelledAt = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        var start = new DateTimeOffset(2026, 12, 1, 14, 0, 0, TimeSpan.Zero);
+        var reservation = new Reservation
+        {
+            IsActive = true,
+            ReserveTime = start,
+            ReserveEndTime = start.AddHours(2)
+        };
 
-        reservation.Cancel();
+        reservation.Cancel("waiter-1", cancelledAt);
 
-        await Assert.That(reservation.IsActive).IsFalse();
+        using (Assert.Multiple())
+        {
+            await Assert.That(reservation.IsActive).IsFalse();
+            await Assert.That(reservation.ReserveBlockedUntil).IsEqualTo(start.AddHours(2));
+            await Assert.That(reservation.CancelledByUserId).IsEqualTo("waiter-1");
+            await Assert.That(reservation.CancelledAt).IsEqualTo(cancelledAt);
+        }
+    }
+
+    [Test]
+    public async Task CatalogAndLookupEntities_SyncNormalizedNameOnNameSet()
+    {
+        var cat = new Category { Name = "  Салати  " };
+        var dishUnit = new DishUnit { Name = " ГРАМ " };
+        var ingUnit = new IngredientUnit { Name = " КілоГрам " };
+        var dish = new Dish { Name = "  Борщ Український " };
+        var ing = new Ingredient { Name = "  Буряк Свіжий " };
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(cat.NormalizedName).IsEqualTo("салати");
+            await Assert.That(dishUnit.NormalizedName).IsEqualTo("грам");
+            await Assert.That(ingUnit.NormalizedName).IsEqualTo("кілограм");
+            await Assert.That(dish.NormalizedName).IsEqualTo("борщ український");
+            await Assert.That(ing.NormalizedName).IsEqualTo("буряк свіжий");
+        }
+    }
+
+    [Test]
+    public async Task Order_TryReassignWaiter_AllowsOpenAndRejectsClosedOrBlank()
+    {
+        var openOrder = new Order { Status = CustomerOrderStatus.Open, UserId = "w1" };
+        var closedOrder = new Order { Status = CustomerOrderStatus.Closed, UserId = "w1" };
+
+        var ok = openOrder.TryReassignWaiter("w2");
+        var blankFail = openOrder.TryReassignWaiter("  ");
+        var closedFail = closedOrder.TryReassignWaiter("w2");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(ok).IsTrue();
+            await Assert.That(openOrder.UserId).IsEqualTo("w2");
+            await Assert.That(blankFail).IsFalse();
+            await Assert.That(closedFail).IsFalse();
+            await Assert.That(closedOrder.UserId).IsEqualTo("w1");
+        }
+    }
+
+    [Test]
+    public async Task OrderIngredients_TryCancel_And_Ingredient_UpdateStock_EnforceInvariants()
+    {
+        var order = new OrderIngredients { Status = IngredientOrderStatus.Open };
+        var cancelled = order.TryCancel();
+        var secondCancel = order.TryCancel();
+        var closeAfterCancel = order.TryClose();
+
+        var ingredient = new Ingredient { Count = 1m, DeliveryDate = new DateOnly(2026, 11, 1) };
+        var newDate = new DateOnly(2026, 12, 1);
+        ingredient.UpdateStock(5.125m, newDate);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(cancelled).IsTrue();
+            await Assert.That(order.Status).IsEqualTo(IngredientOrderStatus.Cancelled);
+            await Assert.That(secondCancel).IsFalse();
+            await Assert.That(closeAfterCancel).IsFalse();
+            await Assert.That(ingredient.Count).IsEqualTo(5.125m);
+            await Assert.That(ingredient.DeliveryDate).IsEqualTo(newDate);
+        }
+
+        await Assert.That(() => ingredient.UpdateStock(-0.001m, newDate)).Throws<ArgumentOutOfRangeException>();
     }
 }

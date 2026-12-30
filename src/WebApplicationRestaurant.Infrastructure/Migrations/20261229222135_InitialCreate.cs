@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace WebApplicationRestaurant.Infrastructure.Migrations;
 
 /// <inheritdoc />
-public partial class _20261206150009_InitialCreate : Migration
+public partial class _20261229222135_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -36,6 +36,7 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<string>(type: "text", nullable: false),
                 name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
                 surname = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                is_active = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
                 user_name = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                 normalized_user_name = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                 email = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
@@ -63,7 +64,9 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
-                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
+                normalized_name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -91,7 +94,9 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
-                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
+                normalized_name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -105,7 +110,9 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
-                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
+                normalized_name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -120,6 +127,7 @@ public partial class _20261206150009_InitialCreate : Migration
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 plan_start_date = table.Column<DateOnly>(type: "date", nullable: false),
                 plan_end_date = table.Column<DateOnly>(type: "date", nullable: false),
+                revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
@@ -266,7 +274,7 @@ public partial class _20261206150009_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("pk_order_ingredients", x => x.id);
-                table.CheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)");
+                table.CheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2, 3)");
                 table.ForeignKey(
                     name: "fk_order_ingredients_users_user_id",
                     column: x => x.user_id,
@@ -282,7 +290,9 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 working_date = table.Column<DateOnly>(type: "date", nullable: false),
-                user_id = table.Column<string>(type: "text", nullable: false)
+                user_id = table.Column<string>(type: "text", nullable: false),
+                revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
@@ -302,11 +312,13 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                normalized_name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
                 weight = table.Column<decimal>(type: "numeric(12,3)", precision: 12, scale: 3, nullable: false),
                 cost = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
                 category_id = table.Column<int>(type: "integer", nullable: false),
                 dish_unit_id = table.Column<int>(type: "integer", nullable: false),
                 is_archived = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
@@ -335,6 +347,7 @@ public partial class _20261206150009_InitialCreate : Migration
                 id = table.Column<int>(type: "integer", nullable: false)
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                 name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                normalized_name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
                 count = table.Column<decimal>(type: "numeric(12,3)", precision: 12, scale: 3, nullable: false),
                 delivery_date = table.Column<DateOnly>(type: "date", nullable: false),
                 ingredient_unit_id = table.Column<int>(type: "integer", nullable: false),
@@ -398,14 +411,30 @@ public partial class _20261206150009_InitialCreate : Migration
                 reserver_name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
                 reserve_time = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 reserve_end_time = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                reserve_blocked_until = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 is_active = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
                 created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                created_by_user_id = table.Column<string>(type: "text", nullable: true),
+                cancelled_by_user_id = table.Column<string>(type: "text", nullable: true),
+                cancelled_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {
                 table.PrimaryKey("pk_reservations", x => x.id);
-                table.CheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time");
+                table.CheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time AND reserve_end_time <= reserve_blocked_until");
+                table.ForeignKey(
+                    name: "fk_reservations_asp_net_users_cancelled_by_user_id",
+                    column: x => x.cancelled_by_user_id,
+                    principalTable: "asp_net_users",
+                    principalColumn: "id",
+                    onDelete: ReferentialAction.SetNull);
+                table.ForeignKey(
+                    name: "fk_reservations_asp_net_users_created_by_user_id",
+                    column: x => x.created_by_user_id,
+                    principalTable: "asp_net_users",
+                    principalColumn: "id",
+                    onDelete: ReferentialAction.SetNull);
                 table.ForeignKey(
                     name: "fk_reservations_places_place_id",
                     column: x => x.place_id,
@@ -598,9 +627,23 @@ public partial class _20261206150009_InitialCreate : Migration
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
+            name: "ix_categories_normalized_name",
+            table: "categories",
+            column: "normalized_name",
+            unique: true,
+            filter: "is_archived = false");
+
+        migrationBuilder.CreateIndex(
             name: "ix_dish_units_name",
             table: "dish_units",
             column: "name",
+            filter: "is_archived = false");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_dish_units_normalized_name",
+            table: "dish_units",
+            column: "normalized_name",
+            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -620,9 +663,23 @@ public partial class _20261206150009_InitialCreate : Migration
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
+            name: "ix_dishes_normalized_name",
+            table: "dishes",
+            column: "normalized_name",
+            unique: true,
+            filter: "is_archived = false");
+
+        migrationBuilder.CreateIndex(
             name: "ix_ingredient_units_name",
             table: "ingredient_units",
             column: "name",
+            filter: "is_archived = false");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_ingredient_units_normalized_name",
+            table: "ingredient_units",
+            column: "normalized_name",
+            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -634,6 +691,13 @@ public partial class _20261206150009_InitialCreate : Migration
             name: "ix_ingredients_name",
             table: "ingredients",
             column: "name",
+            filter: "is_archived = false");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_ingredients_normalized_name",
+            table: "ingredients",
+            column: "normalized_name",
+            unique: true,
             filter: "is_archived = false");
 
         migrationBuilder.CreateIndex(
@@ -652,16 +716,11 @@ public partial class _20261206150009_InitialCreate : Migration
             column: "create_date");
 
         migrationBuilder.CreateIndex(
-            name: "ix_order_ingredients_idempotency_key",
+            name: "ix_order_ingredients_user_id_idempotency_key",
             table: "order_ingredients",
-            column: "idempotency_key",
+            columns: new[] { "user_id", "idempotency_key" },
             unique: true,
             filter: "idempotency_key IS NOT NULL");
-
-        migrationBuilder.CreateIndex(
-            name: "ix_order_ingredients_user_id",
-            table: "order_ingredients",
-            column: "user_id");
 
         migrationBuilder.CreateIndex(
             name: "ix_order_ingredients_items_order_ingredients_id",
@@ -685,13 +744,6 @@ public partial class _20261206150009_InitialCreate : Migration
             filter: "status <> 3");
 
         migrationBuilder.CreateIndex(
-            name: "ix_orders_idempotency_key",
-            table: "orders",
-            column: "idempotency_key",
-            unique: true,
-            filter: "idempotency_key IS NOT NULL");
-
-        migrationBuilder.CreateIndex(
             name: "ix_orders_open_create_time_id",
             table: "orders",
             columns: new[] { "create_time", "id" },
@@ -703,9 +755,21 @@ public partial class _20261206150009_InitialCreate : Migration
             column: "place_id");
 
         migrationBuilder.CreateIndex(
+            name: "ix_orders_status_create_time_id",
+            table: "orders",
+            columns: new[] { "status", "create_time", "id" });
+
+        migrationBuilder.CreateIndex(
             name: "ix_orders_user_id_create_time",
             table: "orders",
             columns: new[] { "user_id", "create_time" });
+
+        migrationBuilder.CreateIndex(
+            name: "ix_orders_user_id_idempotency_key",
+            table: "orders",
+            columns: new[] { "user_id", "idempotency_key" },
+            unique: true,
+            filter: "idempotency_key IS NOT NULL");
 
         migrationBuilder.CreateIndex(
             name: "ix_places_number",
@@ -720,9 +784,21 @@ public partial class _20261206150009_InitialCreate : Migration
             column: "ingredient_id");
 
         migrationBuilder.CreateIndex(
-            name: "ix_reservations_place_id_is_active_reserve_end_time",
+            name: "ix_reservations_active_place_end_time",
             table: "reservations",
-            columns: new[] { "place_id", "is_active", "reserve_end_time" });
+            columns: new[] { "place_id", "reserve_end_time", "reserve_time" },
+            filter: "is_active = true")
+            .Annotation("Npgsql:IndexInclude", new[] { "reserver_name" });
+
+        migrationBuilder.CreateIndex(
+            name: "ix_reservations_cancelled_by_user_id",
+            table: "reservations",
+            column: "cancelled_by_user_id");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_reservations_created_by_user_id",
+            table: "reservations",
+            column: "created_by_user_id");
 
         migrationBuilder.CreateIndex(
             name: "ix_reservations_place_id_is_active_reserve_time",
@@ -751,28 +827,8 @@ public partial class _20261206150009_InitialCreate : Migration
             """
             ALTER TABLE reservations
             ADD CONSTRAINT ex_reservations_no_overlap
-            EXCLUDE USING gist (
-                place_id WITH =,
-                tstzrange(reserve_time, reserve_end_time, '[]') WITH &&
-            ) WHERE (is_active = true);
-            """);
-
-        migrationBuilder.Sql(
-            """
-            CREATE UNIQUE INDEX ix_categories_lower_name_active
-            ON categories (lower(name)) WHERE is_archived = false;
-
-            CREATE UNIQUE INDEX ix_dish_units_lower_name_active
-            ON dish_units (lower(name)) WHERE is_archived = false;
-
-            CREATE UNIQUE INDEX ix_ingredient_units_lower_name_active
-            ON ingredient_units (lower(name)) WHERE is_archived = false;
-
-            CREATE UNIQUE INDEX ix_dishes_lower_name_active
-            ON dishes (lower(name)) WHERE is_archived = false;
-
-            CREATE UNIQUE INDEX ix_ingredients_lower_name_active
-            ON ingredients (lower(name)) WHERE is_archived = false;
+            EXCLUDE USING gist (place_id WITH =, tstzrange(reserve_time, reserve_blocked_until, '[)') WITH &&)
+            WHERE (is_active = true);
             """);
     }
 

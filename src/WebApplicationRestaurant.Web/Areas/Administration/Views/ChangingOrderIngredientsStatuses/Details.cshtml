@@ -12,6 +12,9 @@
             <form asp-action="CloseOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
                 <button type="submit" class="btn btn-success">Закрити та поповнити склад</button>
             </form>
+            <form asp-action="CancelOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
+                <button type="submit" class="btn btn-outline-danger">Скасувати замовлення</button>
+            </form>
         }
         <a asp-action="Index" class="btn btn-outline-secondary">Назад до списку</a>
     </div>

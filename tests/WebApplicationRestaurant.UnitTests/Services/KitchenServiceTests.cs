@@ -31,10 +31,10 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
             CreateTime = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
             PlaceId = place.Id,
             UserId = waiter.Id,
-            Amount = 691.00m,
             Status = CustomerOrderStatus.Open,
             Items = [new OrderItem { DishId = dish.Id, Count = 2, UnitPrice = 345.50m, Status = DishPreparationStatus.Awaiting }]
         };
+        order.RecalculateAmount();
         db.Context.Orders.Add(order);
         await db.Context.SaveChangesAsync();
 
@@ -64,7 +64,6 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
             CreateTime = new DateTimeOffset(2026, 11, 30, 11, 0, 0, TimeSpan.Zero),
             PlaceId = place1.Id,
             UserId = waiter.Id,
-            Amount = 550m,
             Status = CustomerOrderStatus.Open,
             Items =
             [
@@ -73,26 +72,27 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
                 new OrderItem { DishId = dishReady.Id, Count = 1, UnitPrice = 90m, Status = DishPreparationStatus.Ready, CookerUserId = cooker.Id }
             ]
         };
+        earlierOrder.RecalculateAmount();
         var laterOrder = new Order
         {
             CreateTime = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
             PlaceId = place2.Id,
             UserId = waiter.Id,
-            Amount = 120m,
             Status = CustomerOrderStatus.Open,
             Items = [new OrderItem { DishId = dishA.Id, Count = 1, UnitPrice = 120m, Status = DishPreparationStatus.Awaiting }]
         };
+        laterOrder.RecalculateAmount();
         var closedOrder = new Order
         {
             CreateTime = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero),
-            FinishTime = new DateTimeOffset(2026, 11, 30, 10, 30, 0, TimeSpan.Zero),
             PlaceId = place1.Id,
             UserId = waiter.Id,
-            Amount = 120m,
             Status = CustomerOrderStatus.Closed,
             Items = [new OrderItem { DishId = dishA.Id, Count = 1, UnitPrice = 120m, Status = DishPreparationStatus.Awaiting }]
         };
+        closedOrder.RecalculateAmount();
         db.Context.AddRange(earlierOrder, laterOrder, closedOrder);
+        db.Context.Entry(closedOrder).Property(o => o.FinishTime).CurrentValue = new DateTimeOffset(2026, 11, 30, 10, 30, 0, TimeSpan.Zero);
         await db.Context.SaveChangesAsync();
 
         var service = new KitchenService(db.Context, NullLogger<KitchenService>.Instance);
@@ -240,7 +240,7 @@ public sealed class KitchenServiceTests(SqliteTestDb db)
 
         var order = await db.Context.Orders.SingleAsync(o => o.Id == orderId);
         order.Status = CustomerOrderStatus.Closed;
-        order.FinishTime = new DateTimeOffset(2026, 11, 30, 12, 30, 0, TimeSpan.Zero);
+        db.Context.Entry(order).Property(o => o.FinishTime).CurrentValue = new DateTimeOffset(2026, 11, 30, 12, 30, 0, TimeSpan.Zero);
         await db.Context.SaveChangesAsync();
         var closedOrderResult = await service.TransitionDishStatusAsync(orderId, dishId, DishPreparationStatus.Ready, cookerId);
 

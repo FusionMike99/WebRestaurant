@@ -89,7 +89,17 @@ public sealed class OrderingIngredientsController(
     public async Task<IActionResult> AddToCart(int id, CancellationToken cancellationToken)
     {
         var result = await ingredientOrderService.AddIngredientToCartAsync(id, cancellationToken);
-        return result.Status == ResultStatus.NotFound ? NotFound() : RedirectToAction(nameof(Index));
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
+        return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]

@@ -70,6 +70,13 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
         builder.UseEnvironment("Development");
 
         var redisConnection = Environment.GetEnvironmentVariable("TEST_REDIS_CONNECTION") ?? string.Empty;
+        var instanceName = $"WebRestaurantTest:{Guid.NewGuid():N}:";
+        var allowInMemoryFallback = string.IsNullOrWhiteSpace(redisConnection) ? "true" : "false";
+
+        builder.UseSetting("ConnectionStrings:Redis", redisConnection);
+        builder.UseSetting("Cache:InstanceName", instanceName);
+        builder.UseSetting("Cache:AllowInMemoryFallback", allowInMemoryFallback);
+        builder.UseSetting("DataProtection:AllowUnencryptedKeys", "true");
 
         builder.ConfigureAppConfiguration((_, config) =>
         {
@@ -81,6 +88,8 @@ public sealed partial class RestaurantWebApplicationFactory : WebApplicationFact
                 ["Seeding:SeedDemoUsers"] = "true",
                 ["DataProtection:AllowUnencryptedKeys"] = "true",
                 ["ConnectionStrings:Redis"] = redisConnection,
+                ["Cache:InstanceName"] = instanceName,
+                ["Cache:AllowInMemoryFallback"] = allowInMemoryFallback,
                 ["RateLimiting:LoginPermitLimit"] = "100",
                 ["RateLimiting:LoginWindowSeconds"] = "60"
             });

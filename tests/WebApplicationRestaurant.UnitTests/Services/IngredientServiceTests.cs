@@ -13,8 +13,10 @@ namespace WebApplicationRestaurant.UnitTests.Services;
 [ClassDataSource<SqliteTestDb>(Shared = SharedType.None)]
 public sealed class IngredientServiceTests(SqliteTestDb db)
 {
+    private readonly FakeRestaurantClock _clock = new(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+
     private IngredientService CreateService() =>
-        new(db.Context, NullLogger<IngredientService>.Instance);
+        new(db.Context, _clock, NullLogger<IngredientService>.Instance);
 
     private async Task<IngredientUnit> SeedUnitAsync()
     {
@@ -358,7 +360,7 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
     }
 
     [Test]
-    public async Task ArchiveOrDeleteAsync_ArchivesWhenReferencedByOrderIngredientsItem()
+    public async Task ArchiveOrDeleteAsync_BlocksWhenInOpenOrderIngredients_AndArchivesOnceClosedOrCancelled()
     {
         var unit = await SeedUnitAsync();
         var cooker = new User { Id = "cooker-1", UserName = "cooker1", Name = "Тарас", Surname = "Шевченко" };
@@ -366,17 +368,24 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
         db.Context.AddRange(cooker, ingredient);
         await db.Context.SaveChangesAsync();
 
-        db.Context.OrderIngredients.Add(new OrderIngredients
+        var order = new OrderIngredients
         {
             CreateDate = new DateTimeOffset(2026, 11, 25, 10, 0, 0, TimeSpan.Zero),
             OrderDate = new DateOnly(2026, 11, 25),
             Status = IngredientOrderStatus.Open,
             UserId = cooker.Id,
             Items = [new OrderIngredientsItem { IngredientId = ingredient.Id, Count = 5m }]
-        });
+        };
+        db.Context.OrderIngredients.Add(order);
         await db.Context.SaveChangesAsync();
 
         var service = CreateService();
+
+        var blockedWhileOpen = await service.ArchiveOrDeleteAsync(ingredient.Id);
+        await Assert.That(blockedWhileOpen.Status).IsEqualTo(ResultStatus.ValidationError);
+
+        await Assert.That(order.TryCancel()).IsTrue();
+        await db.Context.SaveChangesAsync();
 
         var result = await service.ArchiveOrDeleteAsync(ingredient.Id);
         var persisted = await db.Context.Ingredients.AsNoTracking().FirstOrDefaultAsync(i => i.Id == ingredient.Id);
@@ -515,15 +524,16 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
         db.Context.Dishes.Add(dish);
         await db.Context.SaveChangesAsync();
 
-        db.Context.Orders.Add(new Order
+        var order = new Order
         {
             CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
             PlaceId = place.Id,
             UserId = waiter.Id,
-            Amount = 100m,
             Status = CustomerOrderStatus.Open,
             Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 100m, Status = DishPreparationStatus.Awaiting }]
-        });
+        };
+        order.RecalculateAmount();
+        db.Context.Orders.Add(order);
         await db.Context.SaveChangesAsync();
 
         var service = CreateService();
@@ -534,6 +544,75 @@ public sealed class IngredientServiceTests(SqliteTestDb db)
         {
             await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
             await Assert.That(persisted.IsArchived).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task IngredientService_RejectsExcessPrecision_RetainsArchivedUnit_AndChecksMenuPlanDates()
+    {
+        var unit = await SeedUnitAsync();
+        var category = new Category { Name = "Основні" };
+        var dishUnit = new DishUnit { Name = "грам" };
+        var ingredient = new Ingredient
+        {
+            Name = "Спеція",
+            Count = 1m,
+            DeliveryDate = _clock.Today,
+            IngredientUnitId = unit.Id,
+            Version = 3u
+        };
+        db.Context.AddRange(category, dishUnit, ingredient);
+        await db.Context.SaveChangesAsync();
+
+        var dish = new Dish
+        {
+            Name = "Страва зі спецією",
+            Weight = 200m,
+            Cost = 120m,
+            CategoryId = category.Id,
+            DishUnitId = dishUnit.Id,
+            RecipeItems = [new RecipeItem { IngredientId = ingredient.Id, Quantity = 0.01m }]
+        };
+        var activePlan = new MenuPlan
+        {
+            PlanStartDate = _clock.Today.AddDays(-1),
+            PlanEndDate = _clock.Today.AddDays(1),
+            Dishes = [dish]
+        };
+        db.Context.AddRange(dish, activePlan);
+        unit.IsArchived = true;
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var badPrecision = await service.CreateAsync(new IngredientEditDto
+        {
+            Name = "Надто точний",
+            IngredientUnitId = unit.Id,
+            Count = 1.2345m,
+            DeliveryDate = _clock.Today
+        });
+        var retainArchivedUnit = await service.UpdateAsync(new IngredientEditDto
+        {
+            Id = ingredient.Id,
+            Version = ingredient.Version,
+            Name = "Спеція оновлена",
+            IngredientUnitId = unit.Id,
+            Count = 2.5m,
+            DeliveryDate = _clock.Today
+        });
+        var blockedByActivePlan = await service.ArchiveOrDeleteAsync(ingredient.Id);
+
+        activePlan.PlanStartDate = _clock.Today.AddDays(-10);
+        activePlan.PlanEndDate = _clock.Today.AddDays(-2);
+        await db.Context.SaveChangesAsync();
+        var allowedAfterPlanEnds = await service.ArchiveOrDeleteAsync(ingredient.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(badPrecision.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(retainArchivedUnit.IsSuccess).IsTrue();
+            await Assert.That(blockedByActivePlan.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(allowedAfterPlanEnds.IsSuccess).IsTrue();
         }
     }
 }

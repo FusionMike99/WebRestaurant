@@ -102,10 +102,25 @@ public sealed class MenuPlansController(
     }
 
     [HttpPost]
-    public async Task<IActionResult> EditMenuDishes(int menuId, List<int>? selectedDishIds, CancellationToken cancellationToken)
+    public async Task<IActionResult> EditMenuDishes(
+        int menuId,
+        List<int>? selectedDishIds,
+        uint? version,
+        CancellationToken cancellationToken)
     {
-        var result = await menuPlanService.UpdateMenuDishesAsync(menuId, selectedDishIds ?? [], cancellationToken);
-        return result.Status == ResultStatus.NotFound ? NotFound() : RedirectToAction(nameof(Index));
+        var result = await menuPlanService.UpdateMenuDishesAsync(menuId, selectedDishIds ?? [], cancellationToken, version);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+            return RedirectToAction(nameof(EditMenuDishes), new { menuId });
+        }
+
+        return RedirectToAction(nameof(Index));
     }
 
     [HttpGet]

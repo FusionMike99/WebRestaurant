@@ -17,7 +17,7 @@ public interface IScheduleService
     Task<Result> UpdateAsync(ScheduleEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> DeleteAsync(int id, CancellationToken cancellationToken = default);
     Task<SchedulePlacesEditDto?> GetSchedulePlacesForEditAsync(int scheduleId, CancellationToken cancellationToken = default);
-    Task<Result> UpdateSchedulePlacesAsync(int scheduleId, IReadOnlyCollection<int> placeIds, CancellationToken cancellationToken = default);
+    Task<Result> UpdateSchedulePlacesAsync(int scheduleId, IReadOnlyCollection<int> placeIds, CancellationToken cancellationToken = default, uint? version = null);
     Task<IReadOnlyList<PlaceOptionDto>> GetWaiterPlacesForDateAsync(string waiterUserId, DateOnly date, CancellationToken cancellationToken = default);
 }
 
@@ -76,6 +76,7 @@ public sealed class ScheduleService(
             .Select(s => new ScheduleEditDto
             {
                 Id = s.Id,
+                Version = s.Version,
                 WorkingDate = s.WorkingDate,
                 UserId = s.UserId
             })
@@ -116,6 +117,7 @@ public sealed class ScheduleService(
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result<int>.ValidationError(
                 $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
         }
@@ -156,14 +158,21 @@ public sealed class ScheduleService(
                 $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
         }
 
+        context.SetOriginalVersion(schedule, dto.Version);
         schedule.WorkingDate = workingDate;
         schedule.UserId = dto.UserId;
         try
         {
             await context.SaveChangesAsync(cancellationToken);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Графік був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.ValidationError(
                 $"Для даного співробітника вже існує графік на {workingDate:dd.MM.yyyy}.");
         }
@@ -203,6 +212,7 @@ public sealed class ScheduleService(
             .Select(s => new
             {
                 s.Id,
+                s.Version,
                 s.WorkingDate,
                 WaiterFullName = s.User.Name + " " + s.User.Surname,
                 PlaceIds = s.Places.Select(p => p.Id).ToList()
@@ -224,6 +234,7 @@ public sealed class ScheduleService(
         return new SchedulePlacesEditDto
         {
             ScheduleId = schedule.Id,
+            Version = schedule.Version,
             WorkingDate = schedule.WorkingDate,
             WaiterFullName = schedule.WaiterFullName,
             AllPlaces = allPlaces,
@@ -234,7 +245,8 @@ public sealed class ScheduleService(
     public async Task<Result> UpdateSchedulePlacesAsync(
         int scheduleId,
         IReadOnlyCollection<int> placeIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        uint? version = null)
     {
         var schedule = await context.Schedules
             .Include(s => s.Places)
@@ -244,13 +256,35 @@ public sealed class ScheduleService(
             return Result.NotFound();
         }
 
+        if (version.HasValue)
+        {
+            context.SetOriginalVersion(schedule, version.Value);
+        }
+
         var distinctIds = placeIds.Distinct().ToList();
-        var desiredPlaces = await context.Places
-            .Where(p => !p.IsArchived && distinctIds.Contains(p.Id))
-            .ToListAsync(cancellationToken);
+        var desiredPlaces = distinctIds.Count == 0
+            ? []
+            : await context.Places
+                .Where(p => !p.IsArchived && distinctIds.Contains(p.Id))
+                .ToListAsync(cancellationToken);
 
         CollectionSyncHelper.SyncManyToMany(schedule.Places, desiredPlaces, p => p.Id);
-        await context.SaveChangesAsync(cancellationToken);
+        schedule.IncrementRevision();
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Графік був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Список столиків був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Schedule), schedule.Id, "places_updated");
         RestaurantTelemetry.CatalogEvents.Add(1,

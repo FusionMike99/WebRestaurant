@@ -23,6 +23,7 @@ public interface IIngredientOrderService
     Task<PagedResult<IngredientOrderListItemDto>> GetOrdersPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<IngredientOrderDetailsDto?> GetOrderDetailsAsync(int orderId, CancellationToken cancellationToken = default);
     Task<Result> CloseOrderAndReplenishStockAsync(int orderId, CancellationToken cancellationToken = default);
+    Task<Result> CancelOrderAsync(int orderId, CancellationToken cancellationToken = default);
 }
 
 public sealed class IngredientOrderService(
@@ -78,14 +79,9 @@ public sealed class IngredientOrderService(
 
     public async Task<Result> UpdateCartItemQuantityAsync(int ingredientId, decimal newQuantity, CancellationToken cancellationToken = default)
     {
-        if (newQuantity <= 0)
+        if (!QuantityValidation.IsValidFractionalQuantity(newQuantity, MaxIngredientQuantity))
         {
-            return Result.ValidationError("Кількість інгредієнта має бути більшою за 0.");
-        }
-
-        if (newQuantity > MaxIngredientQuantity)
-        {
-            return Result.ValidationError($"Кількість інгредієнта не може перевищувати {MaxIngredientQuantity:0.###}.");
+            return Result.ValidationError($"Кількість інгредієнта має бути від {QuantityValidation.MinFractionalQuantity:0.###} до {MaxIngredientQuantity:0.###} (не більше 3 знаків після коми).");
         }
 
         return await cartService.UpdateQuantityAsync(
@@ -129,7 +125,7 @@ public sealed class IngredientOrderService(
 
             if (existingOrderId.HasValue)
             {
-                await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
+                await TryClearCartAfterCommitAsync(existingOrderId.Value);
                 return Result<int>.Ok(existingOrderId.Value);
             }
         }
@@ -156,13 +152,31 @@ public sealed class IngredientOrderService(
             return Result<int>.ValidationError("Кошик інгредієнтів порожній.");
         }
 
-        if (entries.Any(e => e.Quantity <= 0 || e.Quantity > MaxIngredientQuantity))
+        var aggregatedEntries = new List<CartEntryDto>();
+        foreach (var group in entries.GroupBy(e => e.ItemId))
         {
-            logger.IngredientOrderCreateValidationFailed(entries.Count, cookerUserId);
-            return Result<int>.ValidationError($"Кількість кожного інгредієнта має бути від 0.001 до {MaxIngredientQuantity:0.###}.");
+            decimal totalQty = 0m;
+            foreach (var entry in group)
+            {
+                if (!QuantityValidation.IsValidFractionalQuantity(entry.Quantity, MaxIngredientQuantity))
+                {
+                    logger.IngredientOrderCreateValidationFailed(entries.Count, cookerUserId);
+                    return Result<int>.ValidationError($"Кількість кожного інгредієнта має бути від {QuantityValidation.MinFractionalQuantity:0.###} до {MaxIngredientQuantity:0.###} (не більше 3 знаків після коми).");
+                }
+
+                totalQty += entry.Quantity;
+            }
+
+            if (totalQty > MaxIngredientQuantity)
+            {
+                logger.IngredientOrderCreateValidationFailed(entries.Count, cookerUserId);
+                return Result<int>.ValidationError($"Кількість кожного інгредієнта має бути від {QuantityValidation.MinFractionalQuantity:0.###} до {MaxIngredientQuantity:0.###}.");
+            }
+
+            aggregatedEntries.Add(new CartEntryDto(group.Key, totalQty));
         }
 
-        var ingredientIds = entries.Select(e => e.ItemId).Distinct().ToList();
+        var ingredientIds = aggregatedEntries.Select(e => e.ItemId).ToList();
         var validIds = (await context.Ingredients
             .AsNoTracking()
             .Where(i => !i.IsArchived && ingredientIds.Contains(i.Id))
@@ -171,7 +185,7 @@ public sealed class IngredientOrderService(
 
         if (validIds.Count != ingredientIds.Count)
         {
-            logger.IngredientOrderCreateValidationFailed(entries.Count, cookerUserId);
+            logger.IngredientOrderCreateValidationFailed(aggregatedEntries.Count, cookerUserId);
             return Result<int>.ValidationError("Один або кілька інгредієнтів у кошику недоступні.");
         }
 
@@ -182,7 +196,7 @@ public sealed class IngredientOrderService(
             Status = IngredientOrderStatus.Open,
             UserId = cookerUserId,
             IdempotencyKey = idempotencyKey,
-            Items = entries.Select(e => new OrderIngredientsItem
+            Items = aggregatedEntries.Select(e => new OrderIngredientsItem
             {
                 IngredientId = e.ItemId,
                 Count = e.Quantity
@@ -196,6 +210,7 @@ public sealed class IngredientOrderService(
         }
         catch (DbUpdateException ex) when (idempotencyKey.HasValue && context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             var existingOrderId = await context.OrderIngredients
                 .AsNoTracking()
                 .Where(o => o.IdempotencyKey == idempotencyKey.Value && o.UserId == cookerUserId)
@@ -204,14 +219,19 @@ public sealed class IngredientOrderService(
 
             if (existingOrderId.HasValue)
             {
-                await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
+                await TryClearCartAfterCommitAsync(existingOrderId.Value);
                 return Result<int>.Ok(existingOrderId.Value);
             }
 
             throw;
         }
+        catch (DbUpdateException)
+        {
+            context.ClearChangeTracker();
+            throw;
+        }
 
-        await cartService.ClearAsync(CartService.IngredientOrderCartKey, cancellationToken);
+        await TryClearCartAfterCommitAsync(order.Id);
 
         activity?.SetTag("ingredient_order.id", order.Id);
         logger.IngredientOrderCreated(order.Id, order.Items.Count, order.UserId);
@@ -273,6 +293,21 @@ public sealed class IngredientOrderService(
     {
         return await context.ExecuteInTransactionAsync(async ct =>
         {
+            await context.LockIngredientOrderRowAsync(orderId, ct);
+
+            var ingredientIds = await context.OrderIngredientsItems
+                .AsNoTracking()
+                .Where(i => i.OrderIngredientsId == orderId)
+                .Select(i => i.IngredientId)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToListAsync(ct);
+
+            if (ingredientIds.Count > 0)
+            {
+                await context.LockIngredientsAsync(ingredientIds, ct);
+            }
+
             var order = await context.OrderIngredients
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Ingredient)
@@ -286,7 +321,7 @@ public sealed class IngredientOrderService(
 
             if (!order.TryClose())
             {
-                return Result.ValidationError("Замовлення інгредієнтів вже закрито.");
+                return Result.ValidationError("Замовлення інгредієнтів вже закрито або скасовано.");
             }
 
             var archivedIngredients = order.Items
@@ -319,6 +354,7 @@ public sealed class IngredientOrderService(
             }
             catch (DbUpdateConcurrencyException)
             {
+                context.ClearChangeTracker();
                 return Result.Conflict("Дані замовлення або складу були змінені іншим користувачем.");
             }
 
@@ -326,5 +362,53 @@ public sealed class IngredientOrderService(
             RestaurantTelemetry.IngredientOrdersClosed.Add(1);
             return Result.Ok();
         }, cancellationToken);
+    }
+
+    public async Task<Result> CancelOrderAsync(int orderId, CancellationToken cancellationToken = default)
+    {
+        return await context.ExecuteInTransactionAsync(async ct =>
+        {
+            await context.LockIngredientOrderRowAsync(orderId, ct);
+
+            var order = await context.OrderIngredients
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+            if (order is null)
+            {
+                logger.IngredientOrderNotFound(orderId);
+                return Result.NotFound();
+            }
+
+            if (!order.TryCancel())
+            {
+                return Result.ValidationError("Замовлення інгредієнтів вже закрито або скасовано.");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                context.ClearChangeTracker();
+                return Result.Conflict("Дані замовлення були змінені іншим користувачем.");
+            }
+
+            logger.IngredientOrderCancelled(order.Id);
+            RestaurantTelemetry.IngredientOrdersCancelled.Add(1);
+            return Result.Ok();
+        }, cancellationToken);
+    }
+
+    private async Task TryClearCartAfterCommitAsync(int orderId)
+    {
+        try
+        {
+            await cartService.ClearAsync(CartService.IngredientOrderCartKey, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.CartClearFailedAfterOrderCommit(CartService.IngredientOrderCartKey, orderId, ex);
+        }
     }
 }

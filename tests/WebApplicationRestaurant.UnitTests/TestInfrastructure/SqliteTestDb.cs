@@ -105,6 +105,8 @@ public sealed class InMemoryCartStore : ISessionCartStore
 {
     private readonly Dictionary<string, List<CartEntryDto>> _store = new(StringComparer.Ordinal);
 
+    public bool ThrowOnClear { get; set; }
+
     public Task<List<CartEntryDto>> GetEntriesAsync(string cartKey, CancellationToken cancellationToken = default) =>
         Task.FromResult(_store.TryGetValue(cartKey, out var entries) ? [.. entries] : new List<CartEntryDto>());
 
@@ -117,8 +119,92 @@ public sealed class InMemoryCartStore : ISessionCartStore
         return Task.CompletedTask;
     }
 
+    public Task<Result> AddOrIncrementAsync(
+        string cartKey,
+        int itemId,
+        decimal step,
+        decimal maxQuantity,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_store.TryGetValue(cartKey, out var entries))
+        {
+            entries = [];
+            _store[cartKey] = entries;
+        }
+
+        var index = entries.FindIndex(e => e.ItemId == itemId);
+        if (index >= 0)
+        {
+            if (entries[index].Quantity > maxQuantity - step)
+            {
+                return Task.FromResult(Result.ValidationError($"Кількість позиції в кошику не може перевищувати {maxQuantity:0.###}."));
+            }
+
+            entries[index] = entries[index] with { Quantity = entries[index].Quantity + step };
+        }
+        else
+        {
+            entries.Add(new CartEntryDto(itemId, step));
+        }
+
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result> UpdateQuantityAsync(
+        string cartKey,
+        int itemId,
+        decimal newQuantity,
+        decimal maxQuantity,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_store.TryGetValue(cartKey, out var entries))
+        {
+            return Task.FromResult(Result.NotFound());
+        }
+
+        var index = entries.FindIndex(e => e.ItemId == itemId);
+        if (index < 0)
+        {
+            return Task.FromResult(Result.NotFound());
+        }
+
+        if (newQuantity > maxQuantity)
+        {
+            return Task.FromResult(Result.ValidationError($"Кількість позиції в кошику не може перевищувати {maxQuantity:0.###}."));
+        }
+
+        entries[index] = entries[index] with { Quantity = newQuantity };
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task RemoveItemAsync(string cartKey, int itemId, CancellationToken cancellationToken = default)
+    {
+        if (_store.TryGetValue(cartKey, out var entries))
+        {
+            entries.RemoveAll(e => e.ItemId == itemId);
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task ClearAsync(string cartKey, CancellationToken cancellationToken = default)
     {
+        if (ThrowOnClear)
+        {
+            throw new InvalidOperationException("Simulated cart clear failure.");
+        }
+
+        _store.Remove(cartKey);
+        return Task.CompletedTask;
+    }
+
+    public Task ClearForUserAsync(string userId, string cartKey, CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnClear)
+        {
+            throw new InvalidOperationException("Simulated cart clear failure.");
+        }
+
         _store.Remove(cartKey);
         return Task.CompletedTask;
     }

@@ -132,6 +132,33 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
             cancellationToken);
     }
 
+    public Task LockIngredientOrderRowAsync(int orderId, CancellationToken cancellationToken = default)
+    {
+        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql || Database.CurrentTransaction is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM order_ingredients WHERE id = {orderId} FOR UPDATE",
+            cancellationToken);
+    }
+
+    public Task LockIngredientsAsync(IReadOnlyCollection<int> ingredientIds, CancellationToken cancellationToken = default)
+    {
+        var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql || Database.CurrentTransaction is null || ingredientIds.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var sortedIds = ingredientIds.Distinct().OrderBy(id => id).ToArray();
+        return Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM ingredients WHERE id = ANY({sortedIds}) ORDER BY id FOR UPDATE",
+            cancellationToken);
+    }
+
     public Task LockRoleRowAsync(string normalizedRoleName, CancellationToken cancellationToken = default)
     {
         var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
@@ -144,6 +171,8 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
             $"SELECT 1 FROM asp_net_roles WHERE normalized_name = {normalizedRoleName} FOR UPDATE",
             cancellationToken);
     }
+
+    public void ClearChangeTracker() => ChangeTracker.Clear();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -163,9 +192,13 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options)
 
     private static void ConfigureConcurrencyTokens(ModelBuilder modelBuilder, bool isNpgsql)
     {
+        ConfigureVersion<Category>(modelBuilder, isNpgsql);
+        ConfigureVersion<DishUnit>(modelBuilder, isNpgsql);
+        ConfigureVersion<IngredientUnit>(modelBuilder, isNpgsql);
         ConfigureVersion<Dish>(modelBuilder, isNpgsql);
         ConfigureVersion<Ingredient>(modelBuilder, isNpgsql);
         ConfigureVersion<MenuPlan>(modelBuilder, isNpgsql);
+        ConfigureVersion<Schedule>(modelBuilder, isNpgsql);
         ConfigureVersion<Place>(modelBuilder, isNpgsql);
         ConfigureVersion<Reservation>(modelBuilder, isNpgsql);
         ConfigureVersion<Order>(modelBuilder, isNpgsql);

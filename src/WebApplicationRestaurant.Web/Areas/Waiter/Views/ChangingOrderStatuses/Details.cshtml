@@ -79,7 +79,7 @@
     </table>
 </div>
 
-<div class="d-flex flex-wrap gap-2">
+<div class="d-flex flex-wrap gap-2 mb-4">
     @if (Model.Status == CustomerOrderStatus.Open)
     {
         <form asp-action="CloseOrder" asp-route-id="@Model.Id" method="post" class="d-inline">
@@ -94,3 +94,23 @@
     }
     <a asp-action="Index" class="btn btn-secondary">Повернутися до списку</a>
 </div>
+
+@if (Model.Status == CustomerOrderStatus.Open && ViewData["Waiters"] is SelectList waiters && waiters.Any())
+{
+    <div class="card shadow-sm">
+        <div class="card-header fw-semibold">Передати замовлення іншому офіціанту</div>
+        <div class="card-body">
+            <form asp-action="ReassignOrder" asp-route-id="@Model.Id" method="post" class="row g-2 align-items-end">
+                <div class="col-md-6">
+                    <label for="targetWaiterUserId" class="form-label">Офіціант наступної зміни</label>
+                    <select id="targetWaiterUserId" name="targetWaiterUserId" asp-items="waiters" class="form-select" required>
+                        <option value="">-- Оберіть офіціанта --</option>
+                    </select>
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-outline-primary">Передати замовлення</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}

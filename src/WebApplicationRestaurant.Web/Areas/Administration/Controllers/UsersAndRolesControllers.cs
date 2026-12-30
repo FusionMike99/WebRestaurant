@@ -87,6 +87,41 @@ public sealed class UsersController(IUserManagementService userManagementService
     }
 
     [HttpPost]
+    public async Task<IActionResult> Deactivate(string id, CancellationToken cancellationToken)
+    {
+        var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await userManagementService.DeactivateUserAsync(id, actorUserId, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Activate(string id, CancellationToken cancellationToken)
+    {
+        var result = await userManagementService.ActivateUserAsync(id, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
     public async Task<IActionResult> Unlock(string id, CancellationToken cancellationToken)
     {
         var result = await userManagementService.UnlockUserAsync(id, cancellationToken);
@@ -208,10 +243,19 @@ public sealed class RolesController(IUserManagementService userManagementService
     }
 
     [HttpPost]
-    public async Task<IActionResult> Edit(string userId, List<string>? selectedRoles, CancellationToken cancellationToken)
+    public async Task<IActionResult> Edit(
+        string userId,
+        List<string>? selectedRoles,
+        string? concurrencyStamp,
+        CancellationToken cancellationToken)
     {
         var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var result = await userManagementService.UpdateUserRolesAsync(userId, selectedRoles ?? [], actorUserId, cancellationToken);
+        var result = await userManagementService.UpdateUserRolesAsync(
+            userId,
+            selectedRoles ?? [],
+            actorUserId,
+            cancellationToken,
+            concurrencyStamp);
         if (result.Status == ResultStatus.NotFound)
         {
             return NotFound();

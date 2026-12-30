@@ -49,7 +49,7 @@ jobs:
       - name: Build solution
         run: dotnet build WebApplicationRestaurant.slnx --configuration Release --no-restore
 
-      - name: Run unit & integration tests (TRX + Cobertura coverage)
+      - name: Run unit, integration & performance tests (TRX + Cobertura coverage)
         env:
           TEST_POSTGRES_CONNECTION: "Host=localhost;Port=5432;Database=dbrestaurant;Username=postgres;Password=postgres"
           TEST_REDIS_CONNECTION: "localhost:6379"
@@ -72,6 +72,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob
           import os
+          import re
           import xml.etree.ElementTree as ET
 
           def parse_trx(path):
@@ -86,6 +87,12 @@ jobs:
               failed = int(counters.attrib.get("failed", 0)) + int(counters.attrib.get("error", 0))
               skipped = total - passed - failed
               return total, passed, failed, skipped
+
+          def parse_condition_coverage(value):
+              match = re.search(r"\((\d+)\s*/\s*(\d+)\)", value or "")
+              if not match:
+                  return 0, 0
+              return int(match.group(1)), int(match.group(2))
 
           suite_trx_files = sorted(glob.glob("TestResults/*.trx"))
           merged_trx = sorted(glob.glob("TestResults/merged/*.trx"))
@@ -114,30 +121,49 @@ jobs:
                   print(f"| **Total** | **{total}** | **{passed}** | **{failed}** | **{skipped}** |")
 
           if cobertura_files:
-              print("\n### Code Coverage (Cobertura)\n")
+              print("\n### Code Coverage (Cobertura, deduplicated union)\n")
               print("| Assembly | Line Coverage | Branch Coverage |")
               print("| :--- | ---: | ---: |")
-              packages = {}
+              # Union lines by (package_name, filename, line_number) across reports.
+              lines_by_pkg = {}
+              branches_by_pkg = {}
+              for cov_file in cobertura_files:
+                  root = ET.parse(cov_file).getroot()
+                  for pkg in root.findall("./packages/package"):
+                      pkg_name = pkg.attrib.get("name", "")
+                      pkg_lines = lines_by_pkg.setdefault(pkg_name, {})
+                      pkg_branches = branches_by_pkg.setdefault(pkg_name, {})
+                      for cls in pkg.findall("./classes/class"):
+                          filename = cls.attrib.get("filename", "")
+                          for line in cls.findall("./lines/line"):
+                              line_no = line.attrib.get("number", "")
+                              key = (filename, line_no)
+                              hits = int(line.attrib.get("hits", "0"))
+                              pkg_lines[key] = max(pkg_lines.get(key, 0), hits)
+                              if line.attrib.get("branch", "false").lower() == "true":
+                                  cov_b, tot_b = parse_condition_coverage(line.attrib.get("condition-coverage", ""))
+                                  prev_cov, prev_tot = pkg_branches.get(key, (0, 0))
+                                  pkg_branches[key] = (max(prev_cov, cov_b), max(prev_tot, tot_b))
+
               total_lines_cov = 0
               total_lines_val = 0
               total_branches_cov = 0
               total_branches_val = 0
-              for cov_file in cobertura_files:
-                  root = ET.parse(cov_file).getroot()
-                  total_lines_cov += int(root.attrib.get("lines-covered", "0"))
-                  total_lines_val += int(root.attrib.get("lines-valid", "0"))
-                  total_branches_cov += int(root.attrib.get("branches-covered", "0"))
-                  total_branches_val += int(root.attrib.get("branches-valid", "0"))
-                  for pkg in root.findall("./packages/package"):
-                      name = pkg.attrib.get("name", "")
-                      line_rate = float(pkg.attrib.get("line-rate", 0.0)) * 100
-                      branch_rate = float(pkg.attrib.get("branch-rate", 0.0)) * 100
-                      prev = packages.get(name)
-                      if prev is None or line_rate > prev[0]:
-                          packages[name] = (line_rate, branch_rate)
-              for name in sorted(packages):
-                  line_rate, branch_rate = packages[name]
-                  print(f"| `{name}` | {line_rate:.1f}% | {branch_rate:.1f}% |")
+              for pkg_name in sorted(lines_by_pkg):
+                  pkg_lines = lines_by_pkg[pkg_name]
+                  pkg_branches = branches_by_pkg.get(pkg_name, {})
+                  l_val = len(pkg_lines)
+                  l_cov = sum(1 for h in pkg_lines.values() if h > 0)
+                  b_val = sum(t for _, t in pkg_branches.values())
+                  b_cov = sum(c for c, _ in pkg_branches.values())
+                  total_lines_cov += l_cov
+                  total_lines_val += l_val
+                  total_branches_cov += b_cov
+                  total_branches_val += b_val
+                  l_rate = (l_cov / l_val * 100.0) if l_val else 0.0
+                  b_rate = (b_cov / b_val * 100.0) if b_val else 0.0
+                  print(f"| `{pkg_name}` | {l_rate:.1f}% ({l_cov}/{l_val}) | {b_rate:.1f}% ({b_cov}/{b_val}) |")
+
               total_line = (total_lines_cov / total_lines_val * 100.0) if total_lines_val else 0.0
               total_branch = (total_branches_cov / total_branches_val * 100.0) if total_branches_val else 0.0
               print(f"| **Total** | **{total_line:.1f}%** ({total_lines_cov}/{total_lines_val}) | **{total_branch:.1f}%** ({total_branches_cov}/{total_branches_val}) |")

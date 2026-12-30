@@ -5,6 +5,17 @@
 
 <h1 class="h3 mb-3">Бронювання столика №@Model.TableNumber</h1>
 
+@if (ViewData["ReservationDurationMinutes"] is int durationMinutes && ViewData["ReservationBufferMinutes"] is int bufferMinutes)
+{
+    <div class="alert alert-light border mb-3" role="note">
+        Тривалість бронювання: <strong>@durationMinutes хв</strong>.
+        @if (bufferMinutes > 0)
+        {
+            <span> Технологічний буфер на прибирання столика: <strong>@bufferMinutes хв</strong>.</span>
+        }
+    </div>
+}
+
 <div class="row">
     <div class="col-md-6">
         <form asp-action="BookTable" method="post">

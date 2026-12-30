@@ -181,14 +181,14 @@ public static partial class LogEvents
     [LoggerMessage(
         EventId = 4001,
         Level = LogLevel.Information,
-        Message = "Created reservation {ReservationId} for table {TableNumber} (PlaceId: {PlaceId}, ReserveTime: {ReserveTime}).")]
-    public static partial void TableBooked(this ILogger logger, int reservationId, int placeId, int tableNumber, DateTimeOffset reserveTime);
+        Message = "Created reservation {ReservationId} for table {TableNumber} (PlaceId: {PlaceId}, ReserveTime: {ReserveTime}, ActorUserId: {ActorUserId}).")]
+    public static partial void TableBooked(this ILogger logger, int reservationId, int placeId, int tableNumber, DateTimeOffset reserveTime, string actorUserId);
 
     [LoggerMessage(
         EventId = 4002,
         Level = LogLevel.Information,
-        Message = "Cancelled reservation {ReservationId} for table {TableNumber} (PlaceId: {PlaceId}).")]
-    public static partial void TableUnbooked(this ILogger logger, int reservationId, int placeId, int tableNumber);
+        Message = "Cancelled reservation {ReservationId} for table {TableNumber} (PlaceId: {PlaceId}, ActorUserId: {ActorUserId}).")]
+    public static partial void TableUnbooked(this ILogger logger, int reservationId, int placeId, int tableNumber, string actorUserId);
 
     [LoggerMessage(
         EventId = 5001,
@@ -215,6 +215,12 @@ public static partial class LogEvents
     public static partial void IngredientOrderNotFound(this ILogger logger, int orderId);
 
     [LoggerMessage(
+        EventId = 5005,
+        Level = LogLevel.Information,
+        Message = "Cancelled ingredient order {OrderId}.")]
+    public static partial void IngredientOrderCancelled(this ILogger logger, int orderId);
+
+    [LoggerMessage(
         EventId = 6001,
         Level = LogLevel.Information,
         Message = "Catalog entity {EntityType} ({EntityId}) operation {Operation} completed.")]
@@ -227,14 +233,50 @@ public static partial class LogEvents
     public static partial void SessionCartCorrupted(this ILogger logger, string cartKey, Exception exception);
 
     [LoggerMessage(
+        EventId = 6003,
+        Level = LogLevel.Warning,
+        Message = "Failed to clear cart {CartKey} after committing order {OrderId}.")]
+    public static partial void CartClearFailedAfterOrderCommit(this ILogger logger, string cartKey, int orderId, Exception exception);
+
+    [LoggerMessage(
         EventId = 2018,
         Level = LogLevel.Information,
         Message = "Unlocked user {TargetUserId}.")]
     public static partial void UserUnlocked(this ILogger logger, string targetUserId);
 
     [LoggerMessage(
+        EventId = 2019,
+        Level = LogLevel.Information,
+        Message = "Deactivated user {TargetUserId} by actor {ActorUserId}.")]
+    public static partial void UserDeactivated(this ILogger logger, string targetUserId, string actorUserId);
+
+    [LoggerMessage(
+        EventId = 2024,
+        Level = LogLevel.Information,
+        Message = "Activated user {TargetUserId}.")]
+    public static partial void UserActivated(this ILogger logger, string targetUserId);
+
+    [LoggerMessage(
         EventId = 3007,
         Level = LogLevel.Information,
         Message = "Cancelled customer order {OrderId} for place {PlaceId} by waiter {WaiterUserId}.")]
     public static partial void OrderCancelled(this ILogger logger, int orderId, int placeId, string waiterUserId);
+
+    [LoggerMessage(
+        EventId = 3008,
+        Level = LogLevel.Information,
+        Message = "Reassigned customer order {OrderId} from waiter {FromWaiterUserId} to {ToWaiterUserId} by actor {ActorUserId}.")]
+    public static partial void OrderReassigned(this ILogger logger, int orderId, string fromWaiterUserId, string toWaiterUserId, string actorUserId);
+
+    [LoggerMessage(
+        EventId = 3009,
+        Level = LogLevel.Information,
+        Message = "Closed customer order {OrderId} for place {PlaceId} by admin {AdminUserId}.")]
+    public static partial void OrderClosedByAdmin(this ILogger logger, int orderId, int placeId, string adminUserId);
+
+    [LoggerMessage(
+        EventId = 3013,
+        Level = LogLevel.Information,
+        Message = "Cancelled customer order {OrderId} for place {PlaceId} by admin {AdminUserId}.")]
+    public static partial void OrderCancelledByAdmin(this ILogger logger, int orderId, int placeId, string adminUserId);
 }

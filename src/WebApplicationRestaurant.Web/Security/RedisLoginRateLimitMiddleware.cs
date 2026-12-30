@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.AspNetCore.RateLimiting;
 using StackExchange.Redis;
 using WebApplicationRestaurant.Application.Observability;
 
@@ -8,22 +9,31 @@ namespace WebApplicationRestaurant.Web.Security;
 public sealed class RedisLoginRateLimitMiddleware(
     RequestDelegate next,
     IConfiguration configuration,
+    TimeProvider timeProvider,
     ILogger<RedisLoginRateLimitMiddleware> logger)
 {
-    private const string IncrementScript = """
-        local current = redis.call('INCR', KEYS[1])
-        if current == 1 then
-            redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+    private const string SlidingWindowScript = """
+        local key = KEYS[1]
+        local now = tonumber(ARGV[1])
+        local windowMs = tonumber(ARGV[2])
+        local member = ARGV[3]
+        local limit = tonumber(ARGV[4])
+        redis.call('ZREMRANGEBYSCORE', key, '-inf', now - windowMs)
+        local current = redis.call('ZCARD', key)
+        if current >= limit then
+            redis.call('PEXPIRE', key, windowMs)
+            return 0
         end
-        return current
+        redis.call('ZADD', key, now, member)
+        redis.call('PEXPIRE', key, windowMs)
+        return 1
         """;
-
-    private static readonly PathString LoginPath = new("/Account/Login");
 
     public async Task InvokeAsync(HttpContext httpContext)
     {
-        if (!HttpMethods.IsPost(httpContext.Request.Method) ||
-            !httpContext.Request.Path.Equals(LoginPath, StringComparison.OrdinalIgnoreCase))
+        var endpoint = httpContext.GetEndpoint();
+        var rateLimitAttr = endpoint?.Metadata.GetMetadata<EnableRateLimitingAttribute>();
+        if (rateLimitAttr is null || !string.Equals(rateLimitAttr.PolicyName, "login", StringComparison.Ordinal))
         {
             await next(httpContext);
             return;
@@ -38,20 +48,27 @@ public sealed class RedisLoginRateLimitMiddleware(
 
         var permitLimit = Math.Max(1, configuration.GetValue("RateLimiting:LoginPermitLimit", 15));
         var windowSeconds = Math.Max(1, configuration.GetValue("RateLimiting:LoginWindowSeconds", 60));
+        var windowMs = windowSeconds * 1000L;
+        var nowMs = timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var instanceName = configuration["Cache:InstanceName"];
+        if (string.IsNullOrWhiteSpace(instanceName))
+        {
+            instanceName = "WebRestaurant:";
+        }
+
         var clientIp = ResolveClientIp(httpContext);
-        var windowBucket = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / windowSeconds;
-        var key = (RedisKey)$"ratelimit:login:{clientIp}:{windowBucket}";
+        var key = (RedisKey)$"{instanceName}ratelimit:login:{clientIp}";
+        var member = (RedisValue)$"{nowMs}:{Guid.NewGuid():N}";
 
         try
         {
             var db = redis.GetDatabase();
             var result = await db.ScriptEvaluateAsync(
-                IncrementScript,
+                SlidingWindowScript,
                 [key],
-                [(RedisValue)(windowSeconds + 5)]);
+                [nowMs, windowMs, member, permitLimit]);
 
-            var count = (long)result;
-            if (count > permitLimit)
+            if ((long)result == 0)
             {
                 logger.LoginRateLimited("redis");
                 RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", "rate_limited"));

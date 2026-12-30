@@ -439,4 +439,38 @@ public sealed class MenuPlanServiceTests(SqliteTestDb db)
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.Conflict);
     }
+
+    [Test]
+    public async Task UpdateMenuDishesAsync_DetectsStaleVersionConflict_And_GetActiveMenuDishesExcludesArchivedIngredients()
+    {
+        var (category, unit) = await SeedCatalogLookupsAsync();
+        var ingUnit = new IngredientUnit { Name = "кг" };
+        db.Context.IngredientUnits.Add(ingUnit);
+        await db.Context.SaveChangesAsync();
+
+        var activeIng = new Ingredient { Name = "Томат", Count = 5m, DeliveryDate = new DateOnly(2026, 12, 1), IngredientUnitId = ingUnit.Id };
+        var archivedIng = new Ingredient { Name = "Трюфель", Count = 1m, DeliveryDate = new DateOnly(2026, 12, 1), IngredientUnitId = ingUnit.Id, IsArchived = true };
+        var okDish = new Dish { Name = "Грецький", Weight = 200m, Cost = 100m, CategoryId = category.Id, DishUnitId = unit.Id, RecipeItems = [new RecipeItem { Ingredient = activeIng, Quantity = 0.2m }] };
+        var badDish = new Dish { Name = "Трюфельний", Weight = 200m, Cost = 500m, CategoryId = category.Id, DishUnitId = unit.Id, RecipeItems = [new RecipeItem { Ingredient = archivedIng, Quantity = 0.1m }] };
+        var plan = new MenuPlan
+        {
+            PlanStartDate = new DateOnly(2026, 12, 1),
+            PlanEndDate = new DateOnly(2026, 12, 10),
+            Version = 6u,
+            Dishes = [okDish, badDish]
+        };
+        db.Context.AddRange(activeIng, archivedIng, okDish, badDish, plan);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var staleDishes = await service.UpdateMenuDishesAsync(plan.Id, [okDish.Id], version: 2u);
+        var activeDishes = await service.GetActiveMenuDishesAsync(new DateOnly(2026, 12, 5));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(staleDishes.Status).IsEqualTo(ResultStatus.Conflict);
+            await Assert.That(activeDishes.Select(d => d.Id)).Contains(okDish.Id);
+            await Assert.That(activeDishes.Select(d => d.Id)).DoesNotContain(badDish.Id);
+        }
+    }
 }

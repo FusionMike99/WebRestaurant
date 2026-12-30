@@ -36,7 +36,7 @@ public sealed class IngredientsController(
     [HttpGet]
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
-        await PopulateUnitsAsync(null, cancellationToken);
+        await PopulateUnitsAsync(null, includeArchivedCurrent: false, cancellationToken);
         return View(new IngredientEditDto { DeliveryDate = clock.Today });
     }
 
@@ -54,7 +54,7 @@ public sealed class IngredientsController(
             ModelState.AddResultErrors(result);
         }
 
-        await PopulateUnitsAsync(model.IngredientUnitId, cancellationToken);
+        await PopulateUnitsAsync(model.IngredientUnitId, includeArchivedCurrent: false, cancellationToken);
         return View(model);
     }
 
@@ -72,7 +72,7 @@ public sealed class IngredientsController(
             return NotFound();
         }
 
-        await PopulateUnitsAsync(model.IngredientUnitId, cancellationToken);
+        await PopulateUnitsAsync(model.IngredientUnitId, includeArchivedCurrent: true, cancellationToken);
         return View(model);
     }
 
@@ -95,7 +95,8 @@ public sealed class IngredientsController(
             ModelState.AddResultErrors(result);
         }
 
-        await PopulateUnitsAsync(model.IngredientUnitId, cancellationToken);
+        var current = await ingredientService.GetForEditAsync(model.Id, cancellationToken);
+        await PopulateUnitsAsync(current?.IngredientUnitId, includeArchivedCurrent: true, cancellationToken);
         return View(model);
     }
 
@@ -128,9 +129,11 @@ public sealed class IngredientsController(
         return RedirectToAction(nameof(Index));
     }
 
-    private async Task PopulateUnitsAsync(int? selectedUnitId, CancellationToken cancellationToken)
+    private async Task PopulateUnitsAsync(int? selectedUnitId, bool includeArchivedCurrent, CancellationToken cancellationToken)
     {
-        var units = await ingredientUnitService.GetAllActiveAsync(cancellationToken);
+        var units = includeArchivedCurrent
+            ? await ingredientUnitService.GetAllActiveIncludingAsync(selectedUnitId, cancellationToken)
+            : await ingredientUnitService.GetAllActiveAsync(cancellationToken);
         ViewData["IngredientUnitId"] = new SelectList(units, nameof(LookupItemDto.Id), nameof(LookupItemDto.Name), selectedUnitId);
     }
 }

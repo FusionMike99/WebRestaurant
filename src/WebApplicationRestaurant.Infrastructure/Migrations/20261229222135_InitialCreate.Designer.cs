@@ -12,8 +12,8 @@ using WebApplicationRestaurant.Infrastructure.Data;
 namespace WebApplicationRestaurant.Infrastructure.Migrations;
 
 [DbContext(typeof(ApplicationContext))]
-[Migration("20261206150009_InitialCreate")]
-partial class _20261206150009_InitialCreate
+[Migration("20261229222135_InitialCreate")]
+partial class _20261229222135_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -272,11 +272,28 @@ partial class _20261206150009_InitialCreate
                     .HasColumnType("character varying(100)")
                     .HasColumnName("name");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("normalized_name");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.HasKey("Id")
                     .HasName("pk_categories");
 
                 b.HasIndex("Name")
                     .HasDatabaseName("ix_categories_name")
+                    .HasFilter("is_archived = false");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasDatabaseName("ix_categories_normalized_name")
                     .HasFilter("is_archived = false");
 
                 b.ToTable("categories");
@@ -316,6 +333,18 @@ partial class _20261206150009_InitialCreate
                     .HasColumnType("character varying(150)")
                     .HasColumnName("name");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("character varying(150)")
+                    .HasColumnName("normalized_name");
+
+                b.Property<int>("Revision")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("revision");
+
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()
                     .ValueGeneratedOnAddOrUpdate()
@@ -338,6 +367,11 @@ partial class _20261206150009_InitialCreate
 
                 b.HasIndex("Name")
                     .HasDatabaseName("ix_dishes_name")
+                    .HasFilter("is_archived = false");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasDatabaseName("ix_dishes_normalized_name")
                     .HasFilter("is_archived = false");
 
                 b.ToTable("dishes", t =>
@@ -369,11 +403,28 @@ partial class _20261206150009_InitialCreate
                     .HasColumnType("character varying(100)")
                     .HasColumnName("name");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("normalized_name");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.HasKey("Id")
                     .HasName("pk_dish_units");
 
                 b.HasIndex("Name")
                     .HasDatabaseName("ix_dish_units_name")
+                    .HasFilter("is_archived = false");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasDatabaseName("ix_dish_units_normalized_name")
                     .HasFilter("is_archived = false");
 
                 b.ToTable("dish_units");
@@ -413,6 +464,12 @@ partial class _20261206150009_InitialCreate
                     .HasColumnType("character varying(150)")
                     .HasColumnName("name");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("character varying(150)")
+                    .HasColumnName("normalized_name");
+
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()
                     .ValueGeneratedOnAddOrUpdate()
@@ -427,6 +484,11 @@ partial class _20261206150009_InitialCreate
 
                 b.HasIndex("Name")
                     .HasDatabaseName("ix_ingredients_name")
+                    .HasFilter("is_archived = false");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasDatabaseName("ix_ingredients_normalized_name")
                     .HasFilter("is_archived = false");
 
                 b.ToTable("ingredients", t =>
@@ -456,11 +518,28 @@ partial class _20261206150009_InitialCreate
                     .HasColumnType("character varying(100)")
                     .HasColumnName("name");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("normalized_name");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.HasKey("Id")
                     .HasName("pk_ingredient_units");
 
                 b.HasIndex("Name")
                     .HasDatabaseName("ix_ingredient_units_name")
+                    .HasFilter("is_archived = false");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasDatabaseName("ix_ingredient_units_normalized_name")
                     .HasFilter("is_archived = false");
 
                 b.ToTable("ingredient_units");
@@ -482,6 +561,12 @@ partial class _20261206150009_InitialCreate
                 b.Property<DateOnly>("PlanStartDate")
                     .HasColumnType("date")
                     .HasColumnName("plan_start_date");
+
+                b.Property<int>("Revision")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("revision");
 
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()
@@ -553,11 +638,6 @@ partial class _20261206150009_InitialCreate
                 b.HasKey("Id")
                     .HasName("pk_orders");
 
-                b.HasIndex("IdempotencyKey")
-                    .IsUnique()
-                    .HasDatabaseName("ix_orders_idempotency_key")
-                    .HasFilter("idempotency_key IS NOT NULL");
-
                 b.HasIndex("PlaceId")
                     .HasDatabaseName("ix_orders_place_id");
 
@@ -567,6 +647,14 @@ partial class _20261206150009_InitialCreate
 
                 b.HasIndex("UserId", "CreateTime")
                     .HasDatabaseName("ix_orders_user_id_create_time");
+
+                b.HasIndex("UserId", "IdempotencyKey")
+                    .IsUnique()
+                    .HasDatabaseName("ix_orders_user_id_idempotency_key")
+                    .HasFilter("idempotency_key IS NOT NULL");
+
+                b.HasIndex("Status", "CreateTime", "Id")
+                    .HasDatabaseName("ix_orders_status_create_time_id");
 
                 b.ToTable("orders", t =>
                     {
@@ -622,17 +710,14 @@ partial class _20261206150009_InitialCreate
                 b.HasIndex("CreateDate")
                     .HasDatabaseName("ix_order_ingredients_create_date");
 
-                b.HasIndex("IdempotencyKey")
+                b.HasIndex("UserId", "IdempotencyKey")
                     .IsUnique()
-                    .HasDatabaseName("ix_order_ingredients_idempotency_key")
+                    .HasDatabaseName("ix_order_ingredients_user_id_idempotency_key")
                     .HasFilter("idempotency_key IS NOT NULL");
-
-                b.HasIndex("UserId")
-                    .HasDatabaseName("ix_order_ingredients_user_id");
 
                 b.ToTable("order_ingredients", t =>
                     {
-                        t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)");
+                        t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2, 3)");
                     });
             });
 
@@ -802,9 +887,21 @@ partial class _20261206150009_InitialCreate
 
                 NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
+                b.Property<DateTimeOffset?>("CancelledAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("cancelled_at");
+
+                b.Property<string>("CancelledByUserId")
+                    .HasColumnType("text")
+                    .HasColumnName("cancelled_by_user_id");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
+
+                b.Property<string>("CreatedByUserId")
+                    .HasColumnType("text")
+                    .HasColumnName("created_by_user_id");
 
                 b.Property<bool>("IsActive")
                     .ValueGeneratedOnAdd()
@@ -815,6 +912,10 @@ partial class _20261206150009_InitialCreate
                 b.Property<int>("PlaceId")
                     .HasColumnType("integer")
                     .HasColumnName("place_id");
+
+                b.Property<DateTimeOffset>("ReserveBlockedUntil")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("reserve_blocked_until");
 
                 b.Property<DateTimeOffset>("ReserveEndTime")
                     .HasColumnType("timestamp with time zone")
@@ -839,15 +940,24 @@ partial class _20261206150009_InitialCreate
                 b.HasKey("Id")
                     .HasName("pk_reservations");
 
-                b.HasIndex("PlaceId", "IsActive", "ReserveEndTime")
-                    .HasDatabaseName("ix_reservations_place_id_is_active_reserve_end_time");
+                b.HasIndex("CancelledByUserId")
+                    .HasDatabaseName("ix_reservations_cancelled_by_user_id");
+
+                b.HasIndex("CreatedByUserId")
+                    .HasDatabaseName("ix_reservations_created_by_user_id");
 
                 b.HasIndex("PlaceId", "IsActive", "ReserveTime")
                     .HasDatabaseName("ix_reservations_place_id_is_active_reserve_time");
 
+                var index = b.HasIndex("PlaceId", "ReserveEndTime", "ReserveTime")
+                    .HasDatabaseName("ix_reservations_active_place_end_time")
+                    .HasFilter("is_active = true");
+
+                NpgsqlIndexBuilderExtensions.IncludeProperties(index, new[] { "ReserverName" });
+
                 b.ToTable("reservations", t =>
                     {
-                        t.HasCheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time");
+                        t.HasCheckConstraint("ck_reservations_valid_range", "reserve_time < reserve_end_time AND reserve_end_time <= reserve_blocked_until");
                     });
             });
 
@@ -860,10 +970,22 @@ partial class _20261206150009_InitialCreate
 
                 NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
+                b.Property<int>("Revision")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("revision");
+
                 b.Property<string>("UserId")
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("user_id");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
 
                 b.Property<DateOnly>("WorkingDate")
                     .HasColumnType("date")
@@ -902,6 +1024,12 @@ partial class _20261206150009_InitialCreate
                 b.Property<bool>("EmailConfirmed")
                     .HasColumnType("boolean")
                     .HasColumnName("email_confirmed");
+
+                b.Property<bool>("IsActive")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(true)
+                    .HasColumnName("is_active");
 
                 b.Property<bool>("LockoutEnabled")
                     .HasColumnType("boolean")
@@ -1203,12 +1331,28 @@ partial class _20261206150009_InitialCreate
 
         modelBuilder.Entity("WebApplicationRestaurant.Domain.Entities.Reservation", b =>
             {
+                b.HasOne("WebApplicationRestaurant.Domain.Entities.User", "CancelledByUser")
+                    .WithMany("CancelledReservations")
+                    .HasForeignKey("CancelledByUserId")
+                    .OnDelete(DeleteBehavior.SetNull)
+                    .HasConstraintName("fk_reservations_asp_net_users_cancelled_by_user_id");
+
+                b.HasOne("WebApplicationRestaurant.Domain.Entities.User", "CreatedByUser")
+                    .WithMany("CreatedReservations")
+                    .HasForeignKey("CreatedByUserId")
+                    .OnDelete(DeleteBehavior.SetNull)
+                    .HasConstraintName("fk_reservations_asp_net_users_created_by_user_id");
+
                 b.HasOne("WebApplicationRestaurant.Domain.Entities.Place", "Place")
                     .WithMany("Reservations")
                     .HasForeignKey("PlaceId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("fk_reservations_places_place_id");
+
+                b.Navigation("CancelledByUser");
+
+                b.Navigation("CreatedByUser");
 
                 b.Navigation("Place");
             });
@@ -1273,6 +1417,10 @@ partial class _20261206150009_InitialCreate
 
         modelBuilder.Entity("WebApplicationRestaurant.Domain.Entities.User", b =>
             {
+                b.Navigation("CancelledReservations");
+
+                b.Navigation("CreatedReservations");
+
                 b.Navigation("OrderIngredients");
 
                 b.Navigation("Orders");

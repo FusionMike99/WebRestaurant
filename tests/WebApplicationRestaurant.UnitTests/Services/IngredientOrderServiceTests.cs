@@ -420,4 +420,66 @@ public sealed class IngredientOrderServiceTests(SqliteTestDb db)
             await Assert.That(overflowResult.Status).IsEqualTo(ResultStatus.ValidationError);
         }
     }
+
+    [Test]
+    public async Task UpdateCartItemQuantity_RejectsSubMilliAndExcessDecimalPrecision()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.Service.AddIngredientToCartAsync(fixture.Ingredient.Id);
+
+        var subMilli = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, 0.0001m);
+        var fourDecimals = await fixture.Service.UpdateCartItemQuantityAsync(fixture.Ingredient.Id, 1.2345m);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(subMilli.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(fourDecimals.Status).IsEqualTo(ResultStatus.ValidationError);
+        }
+    }
+
+    [Test]
+    public async Task CancelOrderAsync_TransitionsOpenToCancelled_AndRejectsDoubleOrClosedCancel()
+    {
+        var fixture = await CreateFixtureAsync();
+        var openOrderId = await CreatePotatoOrderAsync(fixture);
+        var toCloseOrderId = await CreatePotatoOrderAsync(fixture);
+        await fixture.Service.CloseOrderAndReplenishStockAsync(toCloseOrderId);
+
+        var stockBefore = (await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == fixture.Ingredient.Id)).Count;
+        var cancelled = await fixture.Service.CancelOrderAsync(openOrderId);
+        var doubleCancel = await fixture.Service.CancelOrderAsync(openOrderId);
+        var cancelClosed = await fixture.Service.CancelOrderAsync(toCloseOrderId);
+        var persisted = await db.Context.OrderIngredients.AsNoTracking().SingleAsync(o => o.Id == openOrderId);
+        var stockAfter = (await db.Context.Ingredients.AsNoTracking().SingleAsync(i => i.Id == fixture.Ingredient.Id)).Count;
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(cancelled.IsSuccess).IsTrue();
+            await Assert.That(persisted.Status).IsEqualTo(IngredientOrderStatus.Cancelled);
+            await Assert.That(doubleCancel.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(cancelClosed.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(stockAfter).IsEqualTo(stockBefore);
+        }
+    }
+
+    [Test]
+    public async Task CreateOrderAsync_AggregatesDuplicateCartEntries()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.CartStore.SaveEntriesAsync(CartService.IngredientOrderCartKey,
+        [
+            new CartEntryDto(fixture.Ingredient.Id, 1.25m),
+            new CartEntryDto(fixture.Ingredient.Id, 2.50m)
+        ]);
+
+        var created = await fixture.Service.CreateOrderAsync(fixture.Clock.Today, fixture.Cooker.Id);
+        var details = await fixture.Service.GetOrderDetailsAsync(created.Value);
+
+        var item = await Assert.That(details!.Items).HasSingleItem();
+        using (Assert.Multiple())
+        {
+            await Assert.That(created.IsSuccess).IsTrue();
+            await Assert.That(item.Count).IsEqualTo(3.75m);
+        }
+    }
 }

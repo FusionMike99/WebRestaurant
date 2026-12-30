@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.Observability;
+using WebApplicationRestaurant.Application.Services.Ordering;
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Web.ViewModels;
 
@@ -12,8 +14,13 @@ namespace WebApplicationRestaurant.Web.Controllers;
 public sealed class AccountController(
     SignInManager<User> signInManager,
     UserManager<User> userManager,
+    ISessionCartStore cartStore,
     ILogger<AccountController> logger) : Controller
 {
+    private static readonly User DummyUser = new() { UserName = "timing-equalizer" };
+    private static readonly string DummyPasswordHash =
+        new PasswordHasher<User>().HashPassword(DummyUser, "TimingEqualizer!1");
+
     [HttpGet]
     [AllowAnonymous]
     public IActionResult Login(string? returnUrl = null) =>
@@ -30,21 +37,33 @@ public sealed class AccountController(
         }
 
         var user = await userManager.FindByNameAsync(model.UserName);
-        var result = user is null
-            ? Microsoft.AspNetCore.Identity.SignInResult.Failed
-            : await signInManager.PasswordSignInAsync(
+        Microsoft.AspNetCore.Identity.SignInResult result;
+        if (user is null || !user.IsActive)
+        {
+            // Equalize password-verification timing to prevent username enumeration side channels.
+            userManager.PasswordHasher.VerifyHashedPassword(DummyUser, DummyPasswordHash, model.Password);
+            result = Microsoft.AspNetCore.Identity.SignInResult.Failed;
+        }
+        else
+        {
+            result = await signInManager.PasswordSignInAsync(
                 user,
                 model.Password,
                 model.RememberMe,
                 lockoutOnFailure: true);
+        }
 
         if (result.Succeeded)
         {
             await HttpContext.Session.LoadAsync(cancellationToken);
             HttpContext.Session.Clear();
             await HttpContext.Session.CommitAsync(cancellationToken);
+            Response.Cookies.Delete(".WebRestaurant.Session");
 
-            logger.UserLoginSucceeded(user!.Id);
+            await cartStore.ClearForUserAsync(user!.Id, CartService.CustomerOrderCartKey, cancellationToken);
+            await cartStore.ClearForUserAsync(user.Id, CartService.IngredientOrderCartKey, cancellationToken);
+
+            logger.UserLoginSucceeded(user.Id);
             RestaurantTelemetry.AuthLogins.Add(1, new KeyValuePair<string, object?>("outcome", "succeeded"));
 
             if (!string.IsNullOrEmpty(model.ReturnUrl) && Url.IsLocalUrl(model.ReturnUrl))
@@ -70,6 +89,12 @@ public sealed class AccountController(
         HttpContext.Session.Clear();
         await HttpContext.Session.CommitAsync(cancellationToken);
         Response.Cookies.Delete(".WebRestaurant.Session");
+
+        if (!string.Equals(userId, "unknown", StringComparison.Ordinal))
+        {
+            await cartStore.ClearForUserAsync(userId, CartService.CustomerOrderCartKey, cancellationToken);
+            await cartStore.ClearForUserAsync(userId, CartService.IngredientOrderCartKey, cancellationToken);
+        }
 
         await signInManager.SignOutAsync();
         logger.UserLoggedOut(userId);

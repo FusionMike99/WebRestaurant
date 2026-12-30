@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WebApplicationRestaurant.Application.Common;
@@ -53,6 +54,7 @@ public sealed class BookingTablesController(
             localNow.Year, localNow.Month, localNow.Day, localNow.Hour, localNow.Minute, 0, DateTimeKind.Unspecified)
             .AddHours(1);
 
+        PopulateReservationTiming();
         return View(new CreateReservationDto
         {
             PlaceId = place.Id,
@@ -66,7 +68,8 @@ public sealed class BookingTablesController(
     {
         if (ModelState.IsValid)
         {
-            var result = await tableReservationService.BookTableAsync(model, cancellationToken);
+            var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var result = await tableReservationService.BookTableAsync(model, actorUserId, cancellationToken);
             if (result.Status == ResultStatus.NotFound)
             {
                 return NotFound();
@@ -86,13 +89,15 @@ public sealed class BookingTablesController(
             model.TableNumber = place.Number;
         }
 
+        PopulateReservationTiming();
         return View(model);
     }
 
     [HttpPost]
     public async Task<IActionResult> CancelReservation(int reservationId, int placeId, CancellationToken cancellationToken)
     {
-        var result = await tableReservationService.CancelReservationAsync(reservationId, cancellationToken);
+        var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await tableReservationService.CancelReservationAsync(reservationId, actorUserId, cancellationToken);
         if (result.Status == ResultStatus.NotFound)
         {
             return NotFound();
@@ -105,5 +110,12 @@ public sealed class BookingTablesController(
         }
 
         return RedirectToAction(nameof(Details), new { id = result.Value });
+    }
+
+    private void PopulateReservationTiming()
+    {
+        var options = tableReservationService.GetReservationOptions();
+        ViewData["ReservationDurationMinutes"] = options.ReservationDurationMinutes;
+        ViewData["ReservationBufferMinutes"] = options.ReservationBufferMinutes;
     }
 }

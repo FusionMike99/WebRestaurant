@@ -17,7 +17,7 @@ public interface IMenuPlanService
     Task<Result> UpdateAsync(MenuPlanEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> DeleteAsync(int id, CancellationToken cancellationToken = default);
     Task<MenuDishesEditDto?> GetMenuDishesForEditAsync(int menuId, CancellationToken cancellationToken = default);
-    Task<Result> UpdateMenuDishesAsync(int menuId, IReadOnlyCollection<int> dishIds, CancellationToken cancellationToken = default);
+    Task<Result> UpdateMenuDishesAsync(int menuId, IReadOnlyCollection<int> dishIds, CancellationToken cancellationToken = default, uint? version = null);
     Task<IReadOnlyList<DishListItemDto>> GetActiveMenuDishesAsync(DateOnly date, CancellationToken cancellationToken = default);
 }
 
@@ -113,6 +113,7 @@ public sealed class MenuPlanService(
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result<int>.ValidationError("План меню перетинається з існуючими планами.");
         }
 
@@ -155,10 +156,12 @@ public sealed class MenuPlanService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("План меню був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.ValidationError("План меню перетинається з існуючими планами.");
         }
 
@@ -197,6 +200,7 @@ public sealed class MenuPlanService(
             .Select(mp => new
             {
                 mp.Id,
+                mp.Version,
                 mp.PlanStartDate,
                 mp.PlanEndDate,
                 DishIds = mp.Dishes.Select(d => d.Id).ToList()
@@ -224,6 +228,7 @@ public sealed class MenuPlanService(
         return new MenuDishesEditDto
         {
             MenuId = plan.Id,
+            Version = plan.Version,
             PlanStartDate = plan.PlanStartDate,
             PlanEndDate = plan.PlanEndDate,
             AllDishes = allDishes,
@@ -234,7 +239,8 @@ public sealed class MenuPlanService(
     public async Task<Result> UpdateMenuDishesAsync(
         int menuId,
         IReadOnlyCollection<int> dishIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        uint? version = null)
     {
         var plan = await context.MenuPlans
             .Include(mp => mp.Dishes)
@@ -244,13 +250,35 @@ public sealed class MenuPlanService(
             return Result.NotFound();
         }
 
+        if (version.HasValue)
+        {
+            context.SetOriginalVersion(plan, version.Value);
+        }
+
         var distinctIds = dishIds.Distinct().ToList();
-        var desiredDishes = await context.Dishes
-            .Where(d => !d.IsArchived && distinctIds.Contains(d.Id))
-            .ToListAsync(cancellationToken);
+        var desiredDishes = distinctIds.Count == 0
+            ? []
+            : await context.Dishes
+                .Where(d => !d.IsArchived && distinctIds.Contains(d.Id))
+                .ToListAsync(cancellationToken);
 
         CollectionSyncHelper.SyncManyToMany(plan.Dishes, desiredDishes, d => d.Id);
-        await context.SaveChangesAsync(cancellationToken);
+        plan.IncrementRevision();
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("План меню був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Список страв був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
 
         logger.CatalogOperationCompleted(nameof(MenuPlan), plan.Id, "dishes_updated");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -269,7 +297,7 @@ public sealed class MenuPlanService(
             .Where(mp => date >= mp.PlanStartDate && date <= mp.PlanEndDate)
             .OrderBy(mp => mp.PlanStartDate)
             .Select(mp => mp.Dishes
-                .Where(d => !d.IsArchived)
+                .Where(d => !d.IsArchived && !d.RecipeItems.Any(r => r.Ingredient.IsArchived))
                 .OrderBy(d => d.Category.Name)
                 .ThenBy(d => d.Name)
                 .Select(d => new DishListItemDto(

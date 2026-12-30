@@ -11,6 +11,7 @@
 
 <form asp-action="EditMenuDishes" method="post">
     <input type="hidden" name="menuId" value="@Model.MenuId" />
+    <input type="hidden" name="version" value="@Model.Version" />
 
     @if (Model.AllDishes.Count == 0)
     {

@@ -149,13 +149,18 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
     public async Task Login_ExceedingRateLimit_ReturnsTooManyRequests()
     {
         using var limitedFactory = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Redis", "");
+            builder.UseSetting("Cache:AllowInMemoryFallback", "true");
             builder.ConfigureAppConfiguration((_, config) =>
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:Redis"] = "",
+                    ["Cache:AllowInMemoryFallback"] = "true",
                     ["RateLimiting:LoginPermitLimit"] = "2",
                     ["RateLimiting:LoginWindowSeconds"] = "60"
-                })));
+                }));
+        });
 
         using var client = limitedFactory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -200,6 +205,7 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         {
             builder.UseEnvironment("Production");
             builder.UseSetting("DataProtection:AllowUnencryptedKeys", "true");
+            builder.UseSetting("Cache:AllowInMemoryFallback", "true");
         });
 
         using var client = prodFactory.CreateClient(new WebApplicationFactoryClientOptions
@@ -212,6 +218,138 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         var response = await client.PostAsync("/Home/Error", emptyForm);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
+    public async Task ProductionStartup_WithoutRedis_OrWithInvalidKnownNetwork_FailsFast()
+    {
+        var missingRedisThrew = false;
+        try
+        {
+            using var badRedisFactory = factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.UseSetting("DataProtection:AllowUnencryptedKeys", "true");
+                builder.UseSetting("ConnectionStrings:Redis", "");
+                builder.UseSetting("Cache:AllowInMemoryFallback", "false");
+            });
+            _ = badRedisFactory.CreateClient();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("Redis", StringComparison.OrdinalIgnoreCase))
+        {
+            missingRedisThrew = true;
+        }
+
+        var invalidCidrThrew = false;
+        try
+        {
+            using var badCidrFactory = factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.UseSetting("DataProtection:AllowUnencryptedKeys", "true");
+                builder.UseSetting("Cache:AllowInMemoryFallback", "true");
+                builder.UseSetting("ForwardedHeaders:KnownNetworks:0", "not-a-cidr");
+            });
+            _ = badCidrFactory.CreateClient();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("KnownNetworks", StringComparison.OrdinalIgnoreCase))
+        {
+            invalidCidrThrew = true;
+        }
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(missingRedisThrew).IsTrue();
+            await Assert.That(invalidCidrThrew).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task RestaurantAdministrationOrders_EnforcesAdminResRbac()
+    {
+        using var adminResClient = await factory.CreateAuthenticatedClientAsync("adminRes1", "Admin123");
+        var okResponse = await adminResClient.GetAsync("/RestaurantAdministration/Orders");
+
+        using var waiterClient = await factory.CreateAuthenticatedClientAsync("waiter1", "Waiter123");
+        var waiterResp = await waiterClient.GetAsync("/RestaurantAdministration/Orders");
+
+        using var cookerClient = await factory.CreateAuthenticatedClientAsync("cooker1", "Cooker123");
+        var cookerResp = await cookerClient.GetAsync("/RestaurantAdministration/Orders");
+
+        using var adminIsClient = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
+        var adminIsResp = await adminIsClient.GetAsync("/RestaurantAdministration/Orders");
+
+        static bool IsDenied(HttpResponseMessage resp) =>
+            resp.StatusCode == HttpStatusCode.Forbidden
+            || (resp.StatusCode == HttpStatusCode.Redirect
+                && resp.Headers.Location?.ToString().Contains("/Account/AccessDenied", StringComparison.OrdinalIgnoreCase) == true);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(okResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(IsDenied(waiterResp)).IsTrue();
+            await Assert.That(IsDenied(cookerResp)).IsTrue();
+            await Assert.That(IsDenied(adminIsResp)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task RedisLoginRateLimit_BlocksNormalizedLoginPaths_WhenRedisAvailable()
+    {
+        var redisConnection = Environment.GetEnvironmentVariable("TEST_REDIS_CONNECTION");
+        if (string.IsNullOrWhiteSpace(redisConnection))
+        {
+            return;
+        }
+
+        var instanceName = $"WebRestaurantRateTest:{Guid.NewGuid():N}:";
+        using var limitedFactory = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Redis", redisConnection);
+            builder.UseSetting("Cache:InstanceName", instanceName);
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Redis"] = redisConnection,
+                    ["Cache:InstanceName"] = instanceName,
+                    ["RateLimiting:LoginPermitLimit"] = "2",
+                    ["RateLimiting:LoginWindowSeconds"] = "60"
+                }));
+        });
+
+        using var client = limitedFactory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var getLogin = await client.GetAsync("/Account/Login");
+        var token = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(await getLogin.Content.ReadAsStringAsync());
+
+        async Task<HttpResponseMessage> PostLoginAsync(string path)
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["UserName"] = "nonexistent",
+                ["Password"] = "WrongPass123",
+                ["RememberMe"] = "false"
+            });
+            return await client.PostAsync(path, form);
+        }
+
+        using var first = await PostLoginAsync("/Account/Login");
+        using var second = await PostLoginAsync("/Account/Login/");
+        using var third = await PostLoginAsync("/Account/Login/1");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(second.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(third.StatusCode).IsEqualTo(HttpStatusCode.TooManyRequests);
+            await Assert.That(third.Headers.RetryAfter).IsNotNull();
+        }
     }
 
     [Test]
@@ -231,7 +369,7 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         db.AddRange(place, dish);
         await db.SaveChangesAsync();
 
-        // Duplicate active lower-case dish name hits functional unique index ix_dishes_lower_name_active
+        // Duplicate active normalized dish name hits unique partial index ix_dishes_normalized_name
         db.Dishes.Add(new Dish { Name = "POSTGRES XMIN DISH", Weight = 100m, Cost = 50m, CategoryId = cat.Id, DishUnitId = unit.Id });
         var uniqueFailed = false;
         try
@@ -244,7 +382,48 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         }
         db.ChangeTracker.Clear();
 
-        // Overlapping reservation hits GiST ex_reservations_no_overlap
+        // Real PostgreSQL xmin optimistic concurrency conflict on Dish and Category
+        var staleDishVersion = (await db.Dishes.AsNoTracking().SingleAsync(d => d.Id == dish.Id)).Version;
+        var dishWriter = await db.Dishes.SingleAsync(d => d.Id == dish.Id);
+        dishWriter.Cost = 60m;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var dishStale = await db.Dishes.SingleAsync(d => d.Id == dish.Id);
+        db.SetOriginalVersion(dishStale, staleDishVersion);
+        dishStale.Cost = 70m;
+        var dishXminConflict = false;
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            dishXminConflict = true;
+        }
+        db.ChangeTracker.Clear();
+
+        var staleCatVersion = (await db.Categories.AsNoTracking().SingleAsync(c => c.Id == cat.Id)).Version;
+        var catWriter = await db.Categories.SingleAsync(c => c.Id == cat.Id);
+        catWriter.Name = "Updated Cat " + Guid.NewGuid().ToString("N")[..4];
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var catStale = await db.Categories.SingleAsync(c => c.Id == cat.Id);
+        db.SetOriginalVersion(catStale, staleCatVersion);
+        catStale.Name = "Stale Cat " + Guid.NewGuid().ToString("N")[..4];
+        var catXminConflict = false;
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            catXminConflict = true;
+        }
+        db.ChangeTracker.Clear();
+
+        // Half-open GiST ex_reservations_no_overlap [reserve_time, reserve_blocked_until)
         var start = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
         db.Reservations.Add(new Reservation
         {
@@ -252,6 +431,7 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
             ReserverName = "Перший",
             ReserveTime = start,
             ReserveEndTime = start.AddHours(2),
+            ReserveBlockedUntil = start.AddMinutes(135),
             IsActive = true,
             CreatedAt = start.AddDays(-1)
         });
@@ -260,9 +440,10 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         db.Reservations.Add(new Reservation
         {
             PlaceId = place.Id,
-            ReserverName = "Другий",
-            ReserveTime = start.AddHours(1),
-            ReserveEndTime = start.AddHours(3),
+            ReserverName = "У буфері",
+            ReserveTime = start.AddMinutes(130),
+            ReserveEndTime = start.AddMinutes(250),
+            ReserveBlockedUntil = start.AddMinutes(265),
             IsActive = true,
             CreatedAt = start.AddDays(-1)
         });
@@ -275,11 +456,64 @@ public sealed class SecurityAndHealthIntegrationTests(RestaurantWebApplicationFa
         {
             gistFailed = true;
         }
+        db.ChangeTracker.Clear();
+
+        db.Reservations.Add(new Reservation
+        {
+            PlaceId = place.Id,
+            ReserverName = "Рівно після буфера",
+            ReserveTime = start.AddMinutes(135),
+            ReserveEndTime = start.AddMinutes(255),
+            ReserveBlockedUntil = start.AddMinutes(270),
+            IsActive = true,
+            CreatedAt = start.AddDays(-1)
+        });
+        await db.SaveChangesAsync();
+
+        // Schema catalog audit: pg_constraint & pg_indexes
+        var connection = db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+        {
+            await connection.OpenAsync();
+        }
+
+        var constraints = new HashSet<string>(StringComparer.Ordinal);
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT conname FROM pg_constraint WHERE contype = 'x';";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                constraints.Add(reader.GetString(0));
+            }
+        }
+
+        var indexes = new HashSet<string>(StringComparer.Ordinal);
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema();";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                indexes.Add(reader.GetString(0));
+            }
+        }
 
         using (Assert.Multiple())
         {
             await Assert.That(uniqueFailed).IsTrue();
+            await Assert.That(dishXminConflict).IsTrue();
+            await Assert.That(catXminConflict).IsTrue();
             await Assert.That(gistFailed).IsTrue();
+            await Assert.That(constraints).Contains("ex_menu_plans_no_overlap");
+            await Assert.That(constraints).Contains("ex_reservations_no_overlap");
+            await Assert.That(indexes).Contains("ix_categories_normalized_name");
+            await Assert.That(indexes).Contains("ix_dish_units_normalized_name");
+            await Assert.That(indexes).Contains("ix_ingredient_units_normalized_name");
+            await Assert.That(indexes).Contains("ix_dishes_normalized_name");
+            await Assert.That(indexes).Contains("ix_ingredients_normalized_name");
+            await Assert.That(indexes).Contains("ix_orders_user_id_idempotency_key");
+            await Assert.That(indexes).Contains("ix_order_ingredients_user_id_idempotency_key");
         }
     }
 }

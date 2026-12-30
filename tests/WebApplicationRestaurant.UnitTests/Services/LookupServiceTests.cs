@@ -362,4 +362,42 @@ public sealed class LookupServiceTests(SqliteTestDb db)
             await Assert.That(persistedUnused).IsNull();
         }
     }
+
+    [Test]
+    public async Task GetAllActiveIncludingAsync_IncludesArchivedSelectedItem()
+    {
+        var active = new Category { Name = "Активна" };
+        var archived = new Category { Name = "Архівна", IsArchived = true };
+        db.Context.AddRange(active, archived);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var items = await service.GetAllActiveIncludingAsync(archived.Id);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(items.Select(i => i.Id)).Contains(active.Id);
+            await Assert.That(items.Select(i => i.Id)).Contains(archived.Id);
+        }
+    }
+
+    [Test]
+    public async Task UpdateAsync_DetectsStaleVersionConflict_AndRecoversTrackerAfterDuplicateError()
+    {
+        var category = new Category { Name = "Супи", Version = 4u };
+        db.Context.Categories.Add(category);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var stale = await service.UpdateAsync(new LookupEditDto { Id = category.Id, Version = 1u, Name = "Інші супи" });
+        var duplicate = await service.CreateAsync(new LookupEditDto { Name = "супи" });
+        var nextCreate = await service.CreateAsync(new LookupEditDto { Name = "Десерти" });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(stale.Status).IsEqualTo(ResultStatus.Conflict);
+            await Assert.That(duplicate.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(nextCreate.IsSuccess).IsTrue();
+        }
+    }
 }

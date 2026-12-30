@@ -127,15 +127,16 @@ public sealed class DishServiceTests(SqliteTestDb db)
         db.Context.Dishes.Add(dish);
         await db.Context.SaveChangesAsync();
 
-        db.Context.Orders.Add(new Order
+        var order = new Order
         {
             CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
             PlaceId = place.Id,
             UserId = waiter.Id,
-            Amount = 75m,
             Status = CustomerOrderStatus.Open,
             Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 75m }]
-        });
+        };
+        order.RecalculateAmount();
+        db.Context.Orders.Add(order);
         await db.Context.SaveChangesAsync();
 
         var service = CreateService();
@@ -643,7 +644,7 @@ public sealed class DishServiceTests(SqliteTestDb db)
     }
 
     [Test]
-    public async Task UpdateRecipeAsync_IgnoresArchivedOrUnknownIngredientsAndUsesLastDuplicateQuantity()
+    public async Task UpdateRecipeAsync_RejectsNewlySelectedArchivedOrUnknownIngredients_AndUsesLastDuplicateQuantity()
     {
         var (dishId, ing1, _) = await SeedDishWithIngredientsAsync();
         var archivedIngredient = new Ingredient
@@ -659,20 +660,28 @@ public sealed class DishServiceTests(SqliteTestDb db)
 
         var service = CreateService();
 
-        var result = await service.UpdateRecipeAsync(dishId,
+        var archivedReject = await service.UpdateRecipeAsync(dishId,
         [
-            new RecipeItemInputDto { IngredientId = archivedIngredient.Id, IsSelected = true, Quantity = 0.5m },
-            new RecipeItemInputDto { IngredientId = 9999, IsSelected = true, Quantity = 0.5m },
+            new RecipeItemInputDto { IngredientId = archivedIngredient.Id, IsSelected = true, Quantity = 0.5m }
+        ]);
+        var unknownReject = await service.UpdateRecipeAsync(dishId,
+        [
+            new RecipeItemInputDto { IngredientId = 9999, IsSelected = true, Quantity = 0.5m }
+        ]);
+        var duplicateResult = await service.UpdateRecipeAsync(dishId,
+        [
             new RecipeItemInputDto { IngredientId = ing1.Id, IsSelected = true, Quantity = 0.2m },
             new RecipeItemInputDto { IngredientId = ing1.Id, IsSelected = true, Quantity = 0.5m }
         ]);
 
-        await Assert.That(result.IsSuccess).IsTrue();
         var details = await service.GetDetailsAsync(dishId);
         await Assert.That(details).IsNotNull();
         var onlyItem = await Assert.That(details!.RecipeItems).HasSingleItem();
         using (Assert.Multiple())
         {
+            await Assert.That(archivedReject.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(unknownReject.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(duplicateResult.IsSuccess).IsTrue();
             await Assert.That(onlyItem.IngredientId).IsEqualTo(ing1.Id);
             await Assert.That(onlyItem.Quantity).IsEqualTo(0.5m);
         }
@@ -736,6 +745,64 @@ public sealed class DishServiceTests(SqliteTestDb db)
             await Assert.That(archivedEntry.IsSelected).IsTrue();
             await Assert.That(updateResult.IsSuccess).IsTrue();
             await Assert.That(updatedDetails!.RecipeItems.Single(r => r.IngredientId == ing1.Id).Quantity).IsEqualTo(0.35m);
+        }
+    }
+
+    [Test]
+    public async Task DishService_RejectsExcessPrecision_RetainsArchivedLookups_AndDetectsStaleRecipeVersion()
+    {
+        var (dishId, ing1, _) = await SeedDishWithIngredientsAsync();
+        var dish = await db.Context.Dishes.SingleAsync(d => d.Id == dishId);
+        var category = await db.Context.Categories.SingleAsync(c => c.Id == dish.CategoryId);
+        var unit = await db.Context.DishUnits.SingleAsync(u => u.Id == dish.DishUnitId);
+        category.IsArchived = true;
+        unit.IsArchived = true;
+        dish.Version = 9u;
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+        var badWeight = await service.CreateAsync(new DishEditDto
+        {
+            Name = "Точність ваги",
+            CategoryId = category.Id,
+            DishUnitId = unit.Id,
+            Weight = 1.2345m,
+            Cost = 100m
+        });
+        var badCost = await service.CreateAsync(new DishEditDto
+        {
+            Name = "Точність ціни",
+            CategoryId = category.Id,
+            DishUnitId = unit.Id,
+            Weight = 100m,
+            Cost = 10.123m
+        });
+        var retainArchived = await service.UpdateAsync(new DishEditDto
+        {
+            Id = dish.Id,
+            Version = dish.Version,
+            Name = "Оновлена з архівним довідником",
+            CategoryId = category.Id,
+            DishUnitId = unit.Id,
+            Weight = 250m,
+            Cost = 150.50m
+        });
+        var badRecipePrecision = await service.UpdateRecipeAsync(dishId,
+        [
+            new RecipeItemInputDto { IngredientId = ing1.Id, IsSelected = true, Quantity = 0.0001m }
+        ]);
+        var staleRecipe = await service.UpdateRecipeAsync(dishId,
+        [
+            new RecipeItemInputDto { IngredientId = ing1.Id, IsSelected = true, Quantity = 0.5m }
+        ], version: 2u);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(badWeight.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(badCost.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(retainArchived.IsSuccess).IsTrue();
+            await Assert.That(badRecipePrecision.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(staleRecipe.Status).IsEqualTo(ResultStatus.Conflict);
         }
     }
 }

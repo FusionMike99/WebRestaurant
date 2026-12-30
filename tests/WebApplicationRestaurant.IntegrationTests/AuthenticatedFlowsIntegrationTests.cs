@@ -114,10 +114,10 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
                 CreateTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
                 PlaceId = place.Id,
                 UserId = waiter1!.Id,
-                Amount = 100m,
                 Status = CustomerOrderStatus.Open,
                 Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 100m, Status = DishPreparationStatus.Ready }]
             };
+            order.RecalculateAmount();
             db.Orders.Add(order);
             await db.SaveChangesAsync();
             orderId = order.Id;
@@ -336,11 +336,17 @@ public sealed class AuthenticatedFlowsIntegrationTests(RestaurantWebApplicationF
         using var adminClient = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
         var getHtml = await (await adminClient.GetAsync($"/Administration/Dishes/EditRecipe?dishId={dishId}")).Content.ReadAsStringAsync();
         var token = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(getHtml);
+        var versionMatch = System.Text.RegularExpressions.Regex.Match(
+            getHtml,
+            "name=\"Version\"[^>]*value=\"(?<val>\\d+)\"",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        await Assert.That(versionMatch.Success).IsTrue();
 
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
             ["DishId"] = dishId.ToString(),
+            ["Version"] = versionMatch.Groups["val"].Value,
             ["Items[0].IngredientId"] = archivedIngId.ToString(),
             ["Items[0].IsSelected"] = "true",
             ["Items[0].Quantity"] = "0.025",

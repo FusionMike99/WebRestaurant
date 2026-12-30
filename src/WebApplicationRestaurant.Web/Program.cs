@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using System.Threading.RateLimiting;
@@ -14,8 +15,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.WebEncoders;
 using WebApplicationRestaurant.Application;
 using WebApplicationRestaurant.Application.Abstractions;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.Observability;
 using WebApplicationRestaurant.Domain.Constants;
+using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Infrastructure;
 using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.Infrastructure.Observability;
@@ -37,6 +40,9 @@ builder.Services.Configure<HostOptions>(options =>
     options.ShutdownTimeout = TimeSpan.FromSeconds(25);
 });
 
+builder.Services.Configure<ReservationOptions>(
+    builder.Configuration.GetSection(ReservationOptions.SectionName));
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -45,19 +51,35 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     var configuredNetworks = builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [];
     foreach (var rawNetwork in configuredNetworks)
     {
-        if (IPNetwork.TryParse(rawNetwork, out var network))
+        if (string.IsNullOrWhiteSpace(rawNetwork))
         {
-            options.KnownIPNetworks.Add(network);
+            continue;
         }
+
+        if (!IPNetwork.TryParse(rawNetwork.Trim(), out var network))
+        {
+            throw new InvalidOperationException(
+                $"Invalid CIDR value '{rawNetwork}' in ForwardedHeaders:KnownNetworks.");
+        }
+
+        options.KnownIPNetworks.Add(network);
     }
 
     var configuredProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
     foreach (var rawProxy in configuredProxies)
     {
-        if (IPAddress.TryParse(rawProxy, out var proxy))
+        if (string.IsNullOrWhiteSpace(rawProxy))
         {
-            options.KnownProxies.Add(proxy);
+            continue;
         }
+
+        if (!IPAddress.TryParse(rawProxy.Trim(), out var proxy))
+        {
+            throw new InvalidOperationException(
+                $"Invalid IP address '{rawProxy}' in ForwardedHeaders:KnownProxies.");
+        }
+
+        options.KnownProxies.Add(proxy);
     }
 });
 
@@ -112,9 +134,27 @@ builder.Services.Configure<WebEncoderOptions>(options =>
     options.TextEncoderSettings = new TextEncoderSettings(UnicodeRanges.BasicLatin, UnicodeRanges.Cyrillic);
 });
 
+var cookieSecurePolicy = builder.Environment.IsDevelopment()
+    ? CookieSecurePolicy.SameAsRequest
+    : CookieSecurePolicy.Always;
+
+builder.Services.AddAntiforgery(options =>
+{
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = cookieSecurePolicy;
+});
+
 builder.Services.AddControllersWithViews(options =>
 {
     options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+});
+
+builder.Services.Configure<CookieTempDataProviderOptions>(options =>
+{
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = cookieSecurePolicy;
 });
 
 builder.Services.AddAuthorizationBuilder()
@@ -132,11 +172,31 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.AccessDeniedPath = "/Account/AccessDenied";
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Lax;
-    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
-        ? CookieSecurePolicy.SameAsRequest
-        : CookieSecurePolicy.Always;
+    options.Cookie.SecurePolicy = cookieSecurePolicy;
     options.SlidingExpiration = true;
     options.ExpireTimeSpan = TimeSpan.FromHours(8);
+    options.Events.OnValidatePrincipal = async context =>
+    {
+        await SecurityStampValidator.ValidatePrincipalAsync(context);
+        if (context.Principal?.Identity?.IsAuthenticated != true)
+        {
+            return;
+        }
+
+        var userId = context.Principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationContext>();
+        var isActive = !string.IsNullOrWhiteSpace(userId)
+            && await db.Users.AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => (bool?)u.IsActive)
+                .FirstOrDefaultAsync(context.HttpContext.RequestAborted) == true;
+        if (!isActive)
+        {
+            context.RejectPrincipal();
+            var signInManager = context.HttpContext.RequestServices.GetRequiredService<SignInManager<User>>();
+            await signInManager.SignOutAsync();
+        }
+    };
 });
 
 builder.Services.AddSession(options =>
@@ -145,9 +205,7 @@ builder.Services.AddSession(options =>
     options.Cookie.HttpOnly = true;
     options.Cookie.IsEssential = true;
     options.Cookie.SameSite = SameSiteMode.Lax;
-    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
-        ? CookieSecurePolicy.SameAsRequest
-        : CookieSecurePolicy.Always;
+    options.Cookie.SecurePolicy = cookieSecurePolicy;
     options.IdleTimeout = TimeSpan.FromMinutes(30);
 });
 
@@ -162,11 +220,27 @@ await using (var validationScope = app.Services.CreateAsyncScope())
             "Database connection string is not configured. Set ConnectionStrings:DefaultConnection (or ConnectionStrings:MigrationsConnection for --migrate).");
     }
 
+    var startupLogger = validationScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+
     if (!app.Environment.IsDevelopment() &&
         string.Equals(app.Configuration["AllowedHosts"], "*", StringComparison.Ordinal))
     {
-        var startupLogger = validationScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
         startupLogger.LogWarning("AllowedHosts is set to '*' in a non-development environment. Restrict AllowedHosts to expected hostnames.");
+    }
+
+    if (!app.Environment.IsDevelopment()
+        && !app.Configuration.GetValue("HttpsRedirection:Enabled", true)
+        && (app.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>()?.Length ?? 0) == 0
+        && (app.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>()?.Length ?? 0) == 0)
+    {
+        startupLogger.LogWarning(
+            "HttpsRedirection is disabled in a non-development environment while ForwardedHeaders KnownNetworks and KnownProxies are both empty. Configure trusted proxy CIDRs/IPs to avoid collapsing client IPs and breaking HSTS.");
+    }
+
+    if (!migrateOnly && !seedOnly && string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Redis")))
+    {
+        startupLogger.LogWarning(
+            "ConnectionStrings:Redis is not configured; using in-process DistributedMemoryCache fallback (suitable only for local development or single-replica mode).");
     }
 }
 
@@ -227,8 +301,8 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 });
 
 app.UseRouting();
-app.UseRateLimiter();
 app.UseMiddleware<RedisLoginRateLimitMiddleware>();
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseMiddleware<TelemetryContextMiddleware>();

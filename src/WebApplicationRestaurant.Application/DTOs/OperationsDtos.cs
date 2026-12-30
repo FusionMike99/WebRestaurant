@@ -54,7 +54,8 @@ public sealed record OrderDetailsDto(
     CustomerOrderStatus Status,
     int TableNumber,
     string WaiterFullName,
-    IReadOnlyList<OrderItemDetailsDto> Items)
+    IReadOnlyList<OrderItemDetailsDto> Items,
+    string WaiterUserId = "")
 {
     public bool CanCancel =>
         Status == CustomerOrderStatus.Open

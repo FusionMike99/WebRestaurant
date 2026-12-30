@@ -18,7 +18,7 @@ public interface IDishService
     Task<Result> UpdateAsync(DishEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> ArchiveOrDeleteAsync(int id, CancellationToken cancellationToken = default);
     Task<DishRecipeEditDto?> GetRecipeForEditAsync(int dishId, CancellationToken cancellationToken = default);
-    Task<Result> UpdateRecipeAsync(int dishId, IReadOnlyCollection<RecipeItemInputDto> items, CancellationToken cancellationToken = default);
+    Task<Result> UpdateRecipeAsync(int dishId, IReadOnlyCollection<RecipeItemInputDto> items, CancellationToken cancellationToken = default, uint? version = null);
 }
 
 public sealed class DishService(
@@ -98,7 +98,7 @@ public sealed class DishService(
 
     public async Task<Result<int>> CreateAsync(DishEditDto dto, CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateDishAsync(dto, null, cancellationToken);
+        var validation = await ValidateDishAsync(dto, currentDish: null, cancellationToken);
         if (!validation.IsSuccess)
         {
             return Result<int>.ValidationError(validation.Errors);
@@ -121,6 +121,7 @@ public sealed class DishService(
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result<int>.ValidationError($"Страва з назвою «{dish.Name}» вже існує.");
         }
 
@@ -141,7 +142,7 @@ public sealed class DishService(
             return Result.NotFound();
         }
 
-        var validation = await ValidateDishAsync(dto, dto.Id, cancellationToken);
+        var validation = await ValidateDishAsync(dto, dish, cancellationToken);
         if (!validation.IsSuccess)
         {
             return validation;
@@ -161,10 +162,12 @@ public sealed class DishService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Страва була змінена іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.ValidationError($"Страва з назвою «{dish.Name}» вже існує.");
         }
 
@@ -204,10 +207,12 @@ public sealed class DishService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Страва була змінена іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Страва щойно була використана в замовленні. Оновіть сторінку та повторіть дію для архівації.");
         }
 
@@ -228,6 +233,7 @@ public sealed class DishService(
             .Select(d => new
             {
                 d.Id,
+                d.Version,
                 d.Name,
                 RecipeItems = d.RecipeItems.Select(r => new { r.IngredientId, r.Quantity }).ToList()
             })
@@ -257,6 +263,7 @@ public sealed class DishService(
         return new DishRecipeEditDto
         {
             DishId = dish.Id,
+            Version = dish.Version,
             DishName = dish.Name,
             Items = allIngredients.Select(i => new RecipeItemInputDto
             {
@@ -273,7 +280,8 @@ public sealed class DishService(
     public async Task<Result> UpdateRecipeAsync(
         int dishId,
         IReadOnlyCollection<RecipeItemInputDto> items,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        uint? version = null)
     {
         var dish = await context.Dishes
             .Include(d => d.RecipeItems)
@@ -284,23 +292,35 @@ public sealed class DishService(
         }
 
         var selectedItems = items.Where(i => i.IsSelected).ToList();
-        if (selectedItems.Any(i => !i.Quantity.HasValue || i.Quantity.Value <= 0 || i.Quantity.Value > 100000m))
+        if (selectedItems.Any(i => !i.Quantity.HasValue || !QuantityValidation.IsValidFractionalQuantity(i.Quantity.Value, 100_000m)))
         {
-            return Result.ValidationError("Кількість інгредієнта в рецепті має бути від 0.001 до 100000.");
+            return Result.ValidationError("Кількість інгредієнта в рецепті має бути від 0.001 до 100000 (не більше 3 знаків після коми).");
         }
 
         var existingIds = dish.RecipeItems.Select(r => r.IngredientId).ToHashSet();
         var selectedIds = selectedItems.Select(i => i.IngredientId).Distinct().ToList();
-        var validIngredientIds = (await context.Ingredients
-            .AsNoTracking()
-            .Where(i => (!i.IsArchived || existingIds.Contains(i.Id)) && selectedIds.Contains(i.Id))
-            .Select(i => i.Id)
-            .ToListAsync(cancellationToken)).ToHashSet();
+        var validIngredientIds = selectedIds.Count == 0
+            ? []
+            : (await context.Ingredients
+                .AsNoTracking()
+                .Where(i => (!i.IsArchived || existingIds.Contains(i.Id)) && selectedIds.Contains(i.Id))
+                .Select(i => i.Id)
+                .ToListAsync(cancellationToken)).ToHashSet();
+
+        var invalidIds = selectedIds.Where(id => !validIngredientIds.Contains(id)).ToList();
+        if (invalidIds.Count > 0)
+        {
+            return Result.ValidationError("Один або кілька обраних інгредієнтів архівні або не існують.");
+        }
 
         var desiredMap = selectedItems
-            .Where(i => validIngredientIds.Contains(i.IngredientId))
             .GroupBy(i => i.IngredientId)
             .ToDictionary(g => g.Key, g => g.Last().Quantity!.Value);
+
+        if (version.HasValue)
+        {
+            context.SetOriginalVersion(dish, version.Value);
+        }
 
         dish.RecipeItems.RemoveAll(r => !desiredMap.ContainsKey(r.IngredientId));
 
@@ -322,7 +342,22 @@ public sealed class DishService(
             }
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        dish.IncrementRevision();
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Рецепт або дані страви були змінені іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
+        catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Один із інгредієнтів рецепта був змінений або видалений. Оновіть сторінку та спробуйте ще раз.");
+        }
 
         logger.CatalogOperationCompleted(nameof(Dish), dish.Id, "recipe_updated");
         RestaurantTelemetry.CatalogEvents.Add(1,
@@ -332,7 +367,7 @@ public sealed class DishService(
         return Result.Ok();
     }
 
-    private async Task<Result> ValidateDishAsync(DishEditDto dto, int? excludeId, CancellationToken cancellationToken)
+    private async Task<Result> ValidateDishAsync(DishEditDto dto, Dish? currentDish, CancellationToken cancellationToken)
     {
         var errors = new List<string>();
         var name = dto.Name.Trim();
@@ -342,29 +377,46 @@ public sealed class DishService(
             errors.Add("Назва страви є обов'язковою.");
         }
 
-        if (dto.Weight <= 0)
+        if (dto.Weight < QuantityValidation.MinFractionalQuantity)
         {
             errors.Add("Вага має бути додатною.");
+        }
+        else if (!QuantityValidation.HasValidPrecision(dto.Weight, 3))
+        {
+            errors.Add("Вага може містити не більше 3 знаків після коми.");
         }
 
         if (dto.Cost < 0)
         {
             errors.Add("Вартість не може бути від'ємною.");
         }
+        else if (!QuantityValidation.HasValidPrecision(dto.Cost, 2))
+        {
+            errors.Add("Вартість може містити не більше 2 знаків після коми.");
+        }
 
-        if (!await context.Categories.AsNoTracking().AnyAsync(c => c.Id == dto.CategoryId && !c.IsArchived, cancellationToken))
+        var isRetainedCategory = currentDish is not null && dto.CategoryId == currentDish.CategoryId;
+        var categoryValid = isRetainedCategory
+            ? await context.Categories.AsNoTracking().AnyAsync(c => c.Id == dto.CategoryId, cancellationToken)
+            : await context.Categories.AsNoTracking().AnyAsync(c => c.Id == dto.CategoryId && !c.IsArchived, cancellationToken);
+        if (!categoryValid)
         {
             errors.Add("Обрана категорія не існує.");
         }
 
-        if (!await context.DishUnits.AsNoTracking().AnyAsync(u => u.Id == dto.DishUnitId && !u.IsArchived, cancellationToken))
+        var isRetainedUnit = currentDish is not null && dto.DishUnitId == currentDish.DishUnitId;
+        var unitValid = isRetainedUnit
+            ? await context.DishUnits.AsNoTracking().AnyAsync(u => u.Id == dto.DishUnitId, cancellationToken)
+            : await context.DishUnits.AsNoTracking().AnyAsync(u => u.Id == dto.DishUnitId && !u.IsArchived, cancellationToken);
+        if (!unitValid)
         {
             errors.Add("Обрана одиниця виміру не існує.");
         }
 
+        var excludeId = currentDish?.Id;
         var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Dishes.AsNoTracking()
-            .AnyAsync(d => !d.IsArchived && d.Id != excludeId && d.Name.ToLower() == normalizedName, cancellationToken);
+            .AnyAsync(d => !d.IsArchived && d.Id != excludeId && d.NormalizedName == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Страва з назвою «{name}» вже існує.");

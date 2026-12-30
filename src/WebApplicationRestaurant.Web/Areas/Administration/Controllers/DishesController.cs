@@ -36,7 +36,7 @@ public sealed class DishesController(
     [HttpGet]
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
-        await PopulateLookupsAsync(null, null, cancellationToken);
+        await PopulateLookupsAsync(null, null, includeArchivedCurrent: false, cancellationToken);
         return View(new DishEditDto());
     }
 
@@ -54,7 +54,7 @@ public sealed class DishesController(
             ModelState.AddResultErrors(result);
         }
 
-        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, includeArchivedCurrent: false, cancellationToken);
         return View(model);
     }
 
@@ -72,7 +72,7 @@ public sealed class DishesController(
             return NotFound();
         }
 
-        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, includeArchivedCurrent: true, cancellationToken);
         return View(model);
     }
 
@@ -95,7 +95,8 @@ public sealed class DishesController(
             ModelState.AddResultErrors(result);
         }
 
-        await PopulateLookupsAsync(model.CategoryId, model.DishUnitId, cancellationToken);
+        var current = await dishService.GetForEditAsync(model.Id, cancellationToken);
+        await PopulateLookupsAsync(current?.CategoryId, current?.DishUnitId, includeArchivedCurrent: true, cancellationToken);
         return View(model);
     }
 
@@ -119,7 +120,7 @@ public sealed class DishesController(
 
         if (ModelState.IsValid)
         {
-            var result = await dishService.UpdateRecipeAsync(model.DishId, model.Items, cancellationToken);
+            var result = await dishService.UpdateRecipeAsync(model.DishId, model.Items, cancellationToken, model.Version);
             if (result.Status == ResultStatus.NotFound)
             {
                 return NotFound();
@@ -141,6 +142,7 @@ public sealed class DishesController(
 
         var metadataById = refreshed.Items.ToDictionary(i => i.IngredientId);
         model.DishName = refreshed.DishName;
+        model.Version = refreshed.Version;
         foreach (var item in model.Items)
         {
             if (metadataById.TryGetValue(item.IngredientId, out var meta))
@@ -183,10 +185,18 @@ public sealed class DishesController(
         return RedirectToAction(nameof(Index));
     }
 
-    private async Task PopulateLookupsAsync(int? selectedCategoryId, int? selectedUnitId, CancellationToken cancellationToken)
+    private async Task PopulateLookupsAsync(
+        int? selectedCategoryId,
+        int? selectedUnitId,
+        bool includeArchivedCurrent,
+        CancellationToken cancellationToken)
     {
-        var categories = await categoryService.GetAllActiveAsync(cancellationToken);
-        var units = await dishUnitService.GetAllActiveAsync(cancellationToken);
+        var categories = includeArchivedCurrent
+            ? await categoryService.GetAllActiveIncludingAsync(selectedCategoryId, cancellationToken)
+            : await categoryService.GetAllActiveAsync(cancellationToken);
+        var units = includeArchivedCurrent
+            ? await dishUnitService.GetAllActiveIncludingAsync(selectedUnitId, cancellationToken)
+            : await dishUnitService.GetAllActiveAsync(cancellationToken);
 
         ViewData["CategoryId"] = new SelectList(categories, nameof(LookupItemDto.Id), nameof(LookupItemDto.Name), selectedCategoryId);
         ViewData["DishUnitId"] = new SelectList(units, nameof(LookupItemDto.Id), nameof(LookupItemDto.Name), selectedUnitId);

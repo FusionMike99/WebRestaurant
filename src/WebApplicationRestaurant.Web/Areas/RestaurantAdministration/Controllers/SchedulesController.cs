@@ -110,10 +110,25 @@ public sealed class SchedulesController(
     }
 
     [HttpPost]
-    public async Task<IActionResult> EditSchedulePlaces(int scheduleId, List<int>? selectedPlaceIds, CancellationToken cancellationToken)
+    public async Task<IActionResult> EditSchedulePlaces(
+        int scheduleId,
+        List<int>? selectedPlaceIds,
+        uint? version,
+        CancellationToken cancellationToken)
     {
-        var result = await scheduleService.UpdateSchedulePlacesAsync(scheduleId, selectedPlaceIds ?? [], cancellationToken);
-        return result.Status == ResultStatus.NotFound ? NotFound() : RedirectToAction(nameof(Index));
+        var result = await scheduleService.UpdateSchedulePlacesAsync(scheduleId, selectedPlaceIds ?? [], cancellationToken, version);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess && result.Errors.Count > 0)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+            return RedirectToAction(nameof(EditSchedulePlaces), new { scheduleId });
+        }
+
+        return RedirectToAction(nameof(Index));
     }
 
     [HttpGet]
