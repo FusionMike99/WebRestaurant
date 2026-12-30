@@ -7,9 +7,9 @@ Guidance for AI coding agents working in this repository.
 **WebApplicationRestaurant** is an ASP.NET Core 11 (`net11.0`, C# 15) MVC web application for restaurant operations management (UI text, `[Display]` attributes, and validation messages are in Ukrainian), organized as a multi-project Clean Architecture solution (`WebApplicationRestaurant.slnx`).
 
 - **Lifecycle status**: Active development (pre-production — not yet deployed to production). Breaking schema changes and regenerating/squashing EF Core migrations (`InitialCreate`) are acceptable without backward-compatible production data migrations until the first production release.
-- **Framework**: ASP.NET Core MVC 11, Entity Framework Core 11.0.0 (PostgreSQL via `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 + `EFCore.NamingConventions` 11.0.0), ASP.NET Core Identity
+- **Framework**: ASP.NET Core MVC 11, Entity Framework Core 11.0.1 (PostgreSQL via `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 + `EFCore.NamingConventions` 11.0.0), ASP.NET Core Identity
 - **Observability**: OpenTelemetry (`OpenTelemetry.Extensions.Hosting` 1.21.0, `OpenTelemetry.Exporter.OpenTelemetryProtocol` 1.21.0, `OpenTelemetry.Instrumentation.AspNetCore`/`Http`/`Runtime` 1.21.0, `Npgsql.OpenTelemetry` 11.0.0) across logs, metrics, and traces
-- **Language settings**: Shared in `Directory.Build.props` (`net11.0`, `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`, `<WarningsAsErrors>nullable</WarningsAsErrors>`, file-scoped namespaces, primary constructors, collection expressions `[...]`)
+- **Language settings**: Shared in `Directory.Build.props` (`net11.0`, `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`, `<WarningsAsErrors>nullable;NU1902;NU1903</WarningsAsErrors>`, file-scoped namespaces, primary constructors, collection expressions `[...]`)
 - **Client libraries**: Bootstrap 5.3.3, jQuery 3.7.1, jQuery Validation 1.21.0, jQuery Validation Unobtrusive 4.0.0 (managed via `src/WebApplicationRestaurant.Web/libman.json`, served via `MapStaticAssets()` / `.WithStaticAssets()`)
 
 ## Solution Structure

@@ -4,6 +4,6 @@
     <Version>2.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <WarningsAsErrors>nullable</WarningsAsErrors>
+    <WarningsAsErrors>nullable;NU1902;NU1903</WarningsAsErrors>
   </PropertyGroup>
 </Project>

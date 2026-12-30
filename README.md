@@ -53,7 +53,7 @@ WebRestaurant/
 ## Tech Stack
 
 - **Framework:** ASP.NET Core 11 MVC (`net11.0`, C# 15, strict nullable reference types)
-- **Data Access:** EF Core 11.0.0 + PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` `snake_case`, `numeric` money/quantities, `date`/`timestamptz`, `xmin` optimistic concurrency, `UNIQUE` `normalized_name` partial indexes, `CHECK`/GiST `btree_gist` exclusion constraints, covering reservation index, `DataProtectionKeys` persisted in PostgreSQL)
+- **Data Access:** EF Core 11.0.1 + PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `EFCore.NamingConventions` `snake_case`, `numeric` money/quantities, `date`/`timestamptz`, `xmin` optimistic concurrency, `UNIQUE` `normalized_name` partial indexes, `CHECK`/GiST `btree_gist` exclusion constraints, covering reservation index, `DataProtectionKeys` persisted in PostgreSQL)
 - **Security:** ASP.NET Core Identity (strong password policy, account lockout, `IsActive` deactivation, timing-equalized login), `FallbackPolicy`, per-Area role policies, global `AutoValidateAntiforgeryTokenAttribute`, POST-only state mutations, strict CSP (`style-src 'self'` without `'unsafe-inline'`), `Cache-Control: no-store` on authenticated responses, Redis Sliding Window Log login rate limiting (endpoint-metadata matched) + local `SlidingWindowRateLimiter`, fail-fast `ForwardedHeaders` CIDR validation, certificate-encrypted Data Protection keys in non-Development
 - **Frontend:** Razor Views, Bootstrap 5.3.3, jQuery 3.7.1, jQuery Validation 1.21.0 (`MapStaticAssets()`)
 - **Caching & Session:** Redis (`ConnectionStrings:Redis`) — **mandatory outside `Development`** (unless running `--migrate`/`--seed` or explicitly setting `Cache:AllowInMemoryFallback=true`)
