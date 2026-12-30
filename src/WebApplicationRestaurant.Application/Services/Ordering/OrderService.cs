@@ -23,11 +23,19 @@ public interface IOrderService
     Task<Result<OrderDetailsDto>> GetOrderDetailsForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
     Task<Result> CloseOrderForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
     Task<Result> CancelOrderForWaiterAsync(int orderId, string waiterUserId, CancellationToken cancellationToken = default);
+    Task<Result> ReassignOrderByWaiterAsync(int orderId, string currentWaiterUserId, string targetWaiterUserId, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<OrderListItemDto>> GetAllOrdersAsync(CustomerOrderStatus? statusFilter, int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<OrderDetailsDto?> GetOrderDetailsForAdminAsync(int orderId, CancellationToken cancellationToken = default);
+    Task<Result> ReassignOrderForAdminAsync(int orderId, string targetWaiterUserId, string adminUserId, CancellationToken cancellationToken = default);
+    Task<Result> CloseOrderForAdminAsync(int orderId, string adminUserId, CancellationToken cancellationToken = default);
+    Task<Result> CancelOrderForAdminAsync(int orderId, string adminUserId, CancellationToken cancellationToken = default);
 }
 
 public sealed class OrderService(
     IApplicationDbContext context,
     ICartService cartService,
+    IUserManagementService userManagementService,
     IRestaurantClock clock,
     ILogger<OrderService> logger) : IOrderService
 {
@@ -74,12 +82,23 @@ public sealed class OrderService(
 
     public async Task<Result> AddDishToCartAsync(int dishId, CancellationToken cancellationToken = default)
     {
-        var exists = await context.Dishes
+        var dish = await context.Dishes
             .AsNoTracking()
-            .AnyAsync(d => d.Id == dishId && !d.IsArchived, cancellationToken);
-        if (!exists)
+            .Where(d => d.Id == dishId && !d.IsArchived)
+            .Select(d => new
+            {
+                d.Id,
+                HasArchivedIngredient = d.RecipeItems.Any(r => r.Ingredient.IsArchived)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (dish is null)
         {
             return Result.NotFound("Страву не знайдено.");
+        }
+
+        if (dish.HasArchivedIngredient)
+        {
+            return Result.ValidationError("Обрана страва містить архівні інгредієнти та тимчасово недоступна для замовлення.");
         }
 
         var today = clock.Today;
@@ -143,7 +162,7 @@ public sealed class OrderService(
 
             if (existingOrderId.HasValue)
             {
-                await cartService.ClearAsync(CartService.CustomerOrderCartKey, cancellationToken);
+                await TryClearCartAfterCommitAsync(existingOrderId.Value);
                 return Result<int>.Ok(existingOrderId.Value);
             }
         }
@@ -169,43 +188,63 @@ public sealed class OrderService(
             return Result<int>.ValidationError("Обраний столик не існує.");
         }
 
-        var today = clock.Today;
-        var requestedDishIds = cartItems.Select(c => c.ItemId).Distinct().ToList();
-        var dishPrices = await context.MenuPlans
-            .AsNoTracking()
-            .Where(mp => today >= mp.PlanStartDate && today <= mp.PlanEndDate)
-            .SelectMany(mp => mp.Dishes)
-            .Where(d => !d.IsArchived && requestedDishIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.Cost })
-            .Distinct()
-            .ToDictionaryAsync(d => d.Id, d => d.Cost, cancellationToken);
-
-        var orderItems = new List<OrderItem>();
-        foreach (var entry in cartItems)
+        var aggregatedEntries = new List<CartEntryDto>();
+        foreach (var group in cartItems.GroupBy(c => c.ItemId))
         {
-            if (entry.Quantity <= 0 || entry.Quantity > MaxDishQuantity)
+            decimal totalQty = 0m;
+            foreach (var entry in group)
+            {
+                if (entry.Quantity <= 0 || entry.Quantity > MaxDishQuantity)
+                {
+                    logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
+                    return Result<int>.ValidationError($"Кількість кожної страви має бути від 1 до {MaxDishQuantity}.");
+                }
+
+                var itemQty = (int)Math.Truncate(entry.Quantity);
+                if (itemQty <= 0)
+                {
+                    logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
+                    return Result<int>.ValidationError("Кількість кожної страви має бути більшою за 0.");
+                }
+
+                totalQty += itemQty;
+            }
+
+            if (totalQty > MaxDishQuantity)
             {
                 logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
                 return Result<int>.ValidationError($"Кількість кожної страви має бути від 1 до {MaxDishQuantity}.");
             }
 
-            var qty = (int)Math.Truncate(entry.Quantity);
-            if (qty <= 0)
-            {
-                logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
-                return Result<int>.ValidationError("Кількість кожної страви має бути більшою за 0.");
-            }
+            aggregatedEntries.Add(new CartEntryDto(group.Key, totalQty));
+        }
 
+        var today = clock.Today;
+        var requestedDishIds = aggregatedEntries.Select(c => c.ItemId).ToList();
+        var dishPrices = await context.MenuPlans
+            .AsNoTracking()
+            .Where(mp => today >= mp.PlanStartDate && today <= mp.PlanEndDate)
+            .SelectMany(mp => mp.Dishes)
+            .Where(d => !d.IsArchived
+                        && requestedDishIds.Contains(d.Id)
+                        && !d.RecipeItems.Any(r => r.Ingredient.IsArchived))
+            .Select(d => new { d.Id, d.Cost })
+            .Distinct()
+            .ToDictionaryAsync(d => d.Id, d => d.Cost, cancellationToken);
+
+        var orderItems = new List<OrderItem>();
+        foreach (var entry in aggregatedEntries)
+        {
             if (!dishPrices.TryGetValue(entry.ItemId, out var unitPrice))
             {
-                logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
-                return Result<int>.ValidationError("Одна або кілька страв у кошику відсутні в активному меню на сьогодні.");
+                logger.OrderCreateValidationFailed(placeId, aggregatedEntries.Count, waiterUserId);
+                return Result<int>.ValidationError("Одна або кілька страв у кошику відсутні в активному меню або містять архівні інгредієнти.");
             }
 
             orderItems.Add(new OrderItem
             {
                 DishId = entry.ItemId,
-                Count = qty,
+                Count = (int)entry.Quantity,
                 UnitPrice = unitPrice,
                 Status = DishPreparationStatus.Awaiting
             });
@@ -224,7 +263,7 @@ public sealed class OrderService(
 
         if (order.Amount > MaxOrderAmount)
         {
-            logger.OrderCreateValidationFailed(placeId, cartItems.Count, waiterUserId);
+            logger.OrderCreateValidationFailed(placeId, orderItems.Count, waiterUserId);
             return Result<int>.ValidationError("Загальна сума замовлення перевищує допустимий ліміт.");
         }
 
@@ -235,6 +274,7 @@ public sealed class OrderService(
         }
         catch (DbUpdateException ex) when (idempotencyKey.HasValue && context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             var existingOrderId = await context.Orders
                 .AsNoTracking()
                 .Where(o => o.IdempotencyKey == idempotencyKey.Value && o.UserId == waiterUserId)
@@ -243,14 +283,19 @@ public sealed class OrderService(
 
             if (existingOrderId.HasValue)
             {
-                await cartService.ClearAsync(CartService.CustomerOrderCartKey, cancellationToken);
+                await TryClearCartAfterCommitAsync(existingOrderId.Value);
                 return Result<int>.Ok(existingOrderId.Value);
             }
 
             throw;
         }
+        catch (DbUpdateException)
+        {
+            context.ClearChangeTracker();
+            throw;
+        }
 
-        await cartService.ClearAsync(CartService.CustomerOrderCartKey, cancellationToken);
+        await TryClearCartAfterCommitAsync(order.Id);
 
         activity?.SetTag("order.id", order.Id);
         logger.OrderCreated(order.Id, order.PlaceId, order.Items.Count, order.Amount, order.UserId);
@@ -296,53 +341,19 @@ public sealed class OrderService(
         string waiterUserId,
         CancellationToken cancellationToken = default)
     {
-        var order = await context.Orders
-            .AsNoTracking()
-            .Where(o => o.Id == orderId)
-            .Select(o => new
-            {
-                o.Id,
-                o.UserId,
-                o.CreateTime,
-                o.FinishTime,
-                o.Amount,
-                o.Status,
-                TableNumber = o.Place.Number,
-                WaiterFullName = o.User.Name + " " + o.User.Surname,
-                Items = o.Items
-                    .OrderBy(i => i.Dish.Name)
-                    .Select(i => new OrderItemDetailsDto(
-                        i.DishId,
-                        i.Dish.Name,
-                        i.Count,
-                        i.UnitPrice,
-                        i.UnitPrice * i.Count,
-                        i.Status,
-                        i.Cooker == null ? null : i.Cooker.Name + " " + i.Cooker.Surname))
-                    .ToList()
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var order = await ProjectOrderDetailsAsync(orderId, cancellationToken);
         if (order is null)
         {
             return Result<OrderDetailsDto>.NotFound();
         }
 
-        if (!string.Equals(order.UserId, waiterUserId, StringComparison.Ordinal))
+        if (!string.Equals(order.WaiterUserId, waiterUserId, StringComparison.Ordinal))
         {
             logger.OrderAccessForbidden(orderId, waiterUserId);
             return Result<OrderDetailsDto>.Forbidden("Ви не маєте доступу до чужого замовлення.");
         }
 
-        return Result<OrderDetailsDto>.Ok(new OrderDetailsDto(
-            order.Id,
-            order.CreateTime,
-            order.FinishTime,
-            order.Amount,
-            order.Status,
-            order.TableNumber,
-            order.WaiterFullName,
-            order.Items));
+        return Result<OrderDetailsDto>.Ok(order);
     }
 
     public async Task<Result> CloseOrderForWaiterAsync(
@@ -396,6 +407,7 @@ public sealed class OrderService(
             }
             catch (DbUpdateConcurrencyException)
             {
+                context.ClearChangeTracker();
                 return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
             }
 
@@ -449,6 +461,7 @@ public sealed class OrderService(
             }
             catch (DbUpdateConcurrencyException)
             {
+                context.ClearChangeTracker();
                 return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
             }
 
@@ -456,5 +469,308 @@ public sealed class OrderService(
             RestaurantTelemetry.OrdersCancelled.Add(1);
             return Result.Ok();
         }, cancellationToken);
+    }
+
+    public async Task<Result> ReassignOrderByWaiterAsync(
+        int orderId,
+        string currentWaiterUserId,
+        string targetWaiterUserId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetWaiterUserId))
+        {
+            return Result.ValidationError("Оберіть офіціанта для передачі замовлення.");
+        }
+
+        return await context.ExecuteInTransactionAsync(async ct =>
+        {
+            await context.LockOrderRowAsync(orderId, ct);
+
+            var order = await context.Orders.FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            if (order is null)
+            {
+                logger.OrderNotFound(orderId);
+                return Result.NotFound();
+            }
+
+            if (!string.Equals(order.UserId, currentWaiterUserId, StringComparison.Ordinal))
+            {
+                logger.OrderAccessForbidden(orderId, currentWaiterUserId);
+                return Result.Forbidden("Ви не можете передати чуже замовлення.");
+            }
+
+            if (order.Status != CustomerOrderStatus.Open)
+            {
+                return Result.ValidationError("Передати можна лише відкрите замовлення.");
+            }
+
+            if (string.Equals(order.UserId, targetWaiterUserId, StringComparison.Ordinal))
+            {
+                return Result.ValidationError("Замовлення вже закріплене за цим офіціантом.");
+            }
+
+            if (!await userManagementService.IsWaiterAsync(targetWaiterUserId, ct))
+            {
+                return Result.ValidationError("Обраний співробітник не є активним офіціантом.");
+            }
+
+            var previousWaiterId = order.UserId;
+            if (!order.TryReassignWaiter(targetWaiterUserId))
+            {
+                return Result.ValidationError("Неможливо передати замовлення.");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                context.ClearChangeTracker();
+                return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+            }
+
+            logger.OrderReassigned(order.Id, previousWaiterId, targetWaiterUserId, currentWaiterUserId);
+            RestaurantTelemetry.OrdersReassigned.Add(1);
+            return Result.Ok();
+        }, cancellationToken);
+    }
+
+    public async Task<PagedResult<OrderListItemDto>> GetAllOrdersAsync(
+        CustomerOrderStatus? statusFilter,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var (normalizedPage, normalizedSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = context.Orders.AsNoTracking();
+        if (statusFilter.HasValue)
+        {
+            query = query.Where(o => o.Status == statusFilter.Value);
+        }
+
+        query = query
+            .OrderByDescending(o => o.CreateTime)
+            .ThenByDescending(o => o.Id);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .Skip((normalizedPage - 1) * normalizedSize)
+            .Take(normalizedSize)
+            .Select(o => new OrderListItemDto(
+                o.Id,
+                o.CreateTime,
+                o.FinishTime,
+                o.Amount,
+                o.Status,
+                o.Place.Number,
+                o.User.Name + " " + o.User.Surname,
+                o.Items.Count))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<OrderListItemDto>(items, normalizedPage, normalizedSize, totalCount);
+    }
+
+    public Task<OrderDetailsDto?> GetOrderDetailsForAdminAsync(int orderId, CancellationToken cancellationToken = default) =>
+        ProjectOrderDetailsAsync(orderId, cancellationToken);
+
+    public async Task<Result> ReassignOrderForAdminAsync(
+        int orderId,
+        string targetWaiterUserId,
+        string adminUserId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetWaiterUserId))
+        {
+            return Result.ValidationError("Оберіть офіціанта для призначення.");
+        }
+
+        return await context.ExecuteInTransactionAsync(async ct =>
+        {
+            await context.LockOrderRowAsync(orderId, ct);
+
+            var order = await context.Orders.FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            if (order is null)
+            {
+                logger.OrderNotFound(orderId);
+                return Result.NotFound();
+            }
+
+            if (order.Status != CustomerOrderStatus.Open)
+            {
+                return Result.ValidationError("Перепризначити можна лише відкрите замовлення.");
+            }
+
+            if (string.Equals(order.UserId, targetWaiterUserId, StringComparison.Ordinal))
+            {
+                return Result.ValidationError("Замовлення вже закріплене за цим офіціантом.");
+            }
+
+            if (!await userManagementService.IsWaiterAsync(targetWaiterUserId, ct))
+            {
+                return Result.ValidationError("Обраний співробітник не є активним офіціантом.");
+            }
+
+            var previousWaiterId = order.UserId;
+            if (!order.TryReassignWaiter(targetWaiterUserId))
+            {
+                return Result.ValidationError("Неможливо перепризначити замовлення.");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                context.ClearChangeTracker();
+                return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+            }
+
+            logger.OrderReassigned(order.Id, previousWaiterId, targetWaiterUserId, adminUserId);
+            RestaurantTelemetry.OrdersReassigned.Add(1);
+            return Result.Ok();
+        }, cancellationToken);
+    }
+
+    public async Task<Result> CloseOrderForAdminAsync(
+        int orderId,
+        string adminUserId,
+        CancellationToken cancellationToken = default)
+    {
+        using var activity = RestaurantTelemetry.ActivitySource.StartActivity("Order.CloseByAdmin");
+        activity?.SetTag("order.id", orderId);
+
+        return await context.ExecuteInTransactionAsync(async ct =>
+        {
+            await context.LockOrderRowAsync(orderId, ct);
+
+            var order = await context.Orders
+                .Include(o => o.Items)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+            if (order is null)
+            {
+                logger.OrderNotFound(orderId);
+                return Result.NotFound();
+            }
+
+            if (order.Status != CustomerOrderStatus.Open)
+            {
+                return Result.ValidationError("Замовлення вже закрито або скасовано.");
+            }
+
+            var unreadyCount = order.CountUnreadyItems();
+            if (unreadyCount > 0)
+            {
+                logger.OrderCloseRejectedUnreadyDishes(order.Id, unreadyCount);
+                return Result.ValidationError("Не приготовлені всі страви.");
+            }
+
+            if (!order.TryClose(clock.UtcNow))
+            {
+                return Result.ValidationError("Неможливо закрити замовлення.");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                context.ClearChangeTracker();
+                return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+            }
+
+            logger.OrderClosedByAdmin(order.Id, order.PlaceId, adminUserId);
+            RestaurantTelemetry.OrdersClosed.Add(1);
+            return Result.Ok();
+        }, cancellationToken);
+    }
+
+    public async Task<Result> CancelOrderForAdminAsync(
+        int orderId,
+        string adminUserId,
+        CancellationToken cancellationToken = default)
+    {
+        using var activity = RestaurantTelemetry.ActivitySource.StartActivity("Order.CancelByAdmin");
+        activity?.SetTag("order.id", orderId);
+
+        return await context.ExecuteInTransactionAsync(async ct =>
+        {
+            await context.LockOrderRowAsync(orderId, ct);
+
+            var order = await context.Orders
+                .Include(o => o.Items)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+            if (order is null)
+            {
+                logger.OrderNotFound(orderId);
+                return Result.NotFound();
+            }
+
+            if (order.Status != CustomerOrderStatus.Open)
+            {
+                return Result.ValidationError("Замовлення вже закрито або скасовано.");
+            }
+
+            if (!order.TryCancel(clock.UtcNow))
+            {
+                return Result.ValidationError("Неможливо скасувати замовлення: частина страв уже прийнята в роботу або готова.");
+            }
+
+            try
+            {
+                await context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                context.ClearChangeTracker();
+                return Result.Conflict("Замовлення було змінено іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+            }
+
+            logger.OrderCancelledByAdmin(order.Id, order.PlaceId, adminUserId);
+            RestaurantTelemetry.OrdersCancelled.Add(1);
+            return Result.Ok();
+        }, cancellationToken);
+    }
+
+    private async Task<OrderDetailsDto?> ProjectOrderDetailsAsync(int orderId, CancellationToken cancellationToken) =>
+        await context.Orders
+            .AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new OrderDetailsDto(
+                o.Id,
+                o.CreateTime,
+                o.FinishTime,
+                o.Amount,
+                o.Status,
+                o.Place.Number,
+                o.User.Name + " " + o.User.Surname,
+                o.Items
+                    .OrderBy(i => i.Dish.Name)
+                    .Select(i => new OrderItemDetailsDto(
+                        i.DishId,
+                        i.Dish.Name,
+                        i.Count,
+                        i.UnitPrice,
+                        i.UnitPrice * i.Count,
+                        i.Status,
+                        i.Cooker == null ? null : i.Cooker.Name + " " + i.Cooker.Surname))
+                    .ToList(),
+                o.UserId))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task TryClearCartAfterCommitAsync(int orderId)
+    {
+        try
+        {
+            await cartService.ClearAsync(CartService.CustomerOrderCartKey, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.CartClearFailedAfterOrderCommit(CartService.CustomerOrderCartKey, orderId, ex);
+        }
     }
 }

@@ -382,6 +382,38 @@ public sealed class ScheduleServiceTests(SqliteTestDb db)
         await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
     }
 
+    [Test]
+    public async Task UpdateAsync_And_UpdateSchedulePlacesAsync_DetectStaleVersionConflict()
+    {
+        var (waiter, place1, place2) = await SeedWaiterAndPlacesAsync();
+        var schedule = new Schedule
+        {
+            UserId = waiter.Id,
+            WorkingDate = new DateOnly(2026, 12, 20),
+            Version = 5u,
+            Places = [place1]
+        };
+        db.Context.Schedules.Add(schedule);
+        await db.Context.SaveChangesAsync();
+
+        var service = CreateService();
+
+        var staleUpdate = await service.UpdateAsync(new ScheduleEditDto
+        {
+            Id = schedule.Id,
+            Version = 1u,
+            UserId = waiter.Id,
+            WorkingDate = new DateOnly(2026, 12, 21)
+        });
+        var stalePlaces = await service.UpdateSchedulePlacesAsync(schedule.Id, [place2.Id], version: 1u);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(staleUpdate.Status).IsEqualTo(ResultStatus.Conflict);
+            await Assert.That(stalePlaces.Status).IsEqualTo(ResultStatus.Conflict);
+        }
+    }
+
     private sealed class FakeWaiterChecker(IEnumerable<string> waiterIds) : IUserManagementService
     {
         private readonly HashSet<string> _waiters = new(waiterIds, StringComparer.Ordinal);
@@ -395,12 +427,14 @@ public sealed class ScheduleServiceTests(SqliteTestDb db)
         public Task<Result<string>> CreateUserAsync(CreateUserDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> UpdateUserAsync(UserEditDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> DeleteUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeactivateUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> ActivateUserAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> ResetPasswordAsync(AdminResetPasswordDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> UnlockUserAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<RoleListItemDto>> GetRolesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> CreateRoleAsync(string roleName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Result> DeleteRoleAsync(string roleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<UserRolesEditDto?> GetUserRolesAsync(string userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default, string? concurrencyStamp = null) => throw new NotImplementedException();
     }
 }

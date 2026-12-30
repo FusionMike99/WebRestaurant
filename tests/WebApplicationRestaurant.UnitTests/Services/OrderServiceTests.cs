@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 using WebApplicationRestaurant.Application.Common;
@@ -32,7 +33,8 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         var clock = new FakeRestaurantClock(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
         var cartStore = new InMemoryCartStore();
         var cartService = new CartService(cartStore);
-        var orderService = new OrderService(db.Context, cartService, clock, NullLogger<OrderService>.Instance);
+        var userService = new FakeWaiterService(["waiter-a", "waiter-b"]);
+        var orderService = new OrderService(db.Context, cartService, userService, clock, NullLogger<OrderService>.Instance);
         var kitchenService = new KitchenService(db.Context, NullLogger<KitchenService>.Instance);
 
         var category = new Category { Name = "Основні" };
@@ -504,7 +506,6 @@ public sealed class OrderServiceTests(SqliteTestDb db)
             CreateTime = fixture.Clock.UtcNow,
             PlaceId = fixture.Place.Id,
             UserId = fixture.WaiterA.Id,
-            Amount = 0m,
             Status = CustomerOrderStatus.Open
         };
         db.Context.Orders.Add(emptyOrder);
@@ -513,5 +514,145 @@ public sealed class OrderServiceTests(SqliteTestDb db)
         var result = await fixture.OrderService.CancelOrderForWaiterAsync(emptyOrder.Id, fixture.WaiterA.Id);
 
         await Assert.That(result.Status).IsEqualTo(ResultStatus.ValidationError);
+    }
+
+    [Test]
+    public async Task AddDishAndCreateOrder_RejectsDishWithArchivedIngredient_AndAggregatesCartDuplicates()
+    {
+        var fixture = await CreateFixtureAsync();
+        var ingUnit = new IngredientUnit { Name = "кг" };
+        db.Context.IngredientUnits.Add(ingUnit);
+        await db.Context.SaveChangesAsync();
+
+        var archivedIng = new Ingredient
+        {
+            Name = "Архівний інгредієнт",
+            Count = 5m,
+            DeliveryDate = fixture.Clock.Today,
+            IngredientUnitId = ingUnit.Id,
+            IsArchived = true
+        };
+        db.Context.Ingredients.Add(archivedIng);
+        await db.Context.SaveChangesAsync();
+
+        var blockedDish = new Dish
+        {
+            Name = "Недоступна страва",
+            Weight = 150m,
+            Cost = 99m,
+            CategoryId = fixture.Category.Id,
+            DishUnitId = fixture.Unit.Id,
+            RecipeItems = [new RecipeItem { IngredientId = archivedIng.Id, Quantity = 0.1m }]
+        };
+        var plan = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(
+            db.Context.MenuPlans.Include(mp => mp.Dishes));
+        plan.Dishes.Add(blockedDish);
+        await db.Context.SaveChangesAsync();
+
+        var addBlocked = await fixture.OrderService.AddDishToCartAsync(blockedDish.Id);
+
+        await fixture.CartStore.SaveEntriesAsync(CartService.CustomerOrderCartKey, [new CartEntryDto(blockedDish.Id, 1m)]);
+        var createBlocked = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+
+        await fixture.CartStore.SaveEntriesAsync(CartService.CustomerOrderCartKey,
+        [
+            new CartEntryDto(fixture.Dish.Id, 1m),
+            new CartEntryDto(fixture.Dish.Id, 2m)
+        ]);
+        var createdAggregated = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+        var order = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+            db.Context.Orders.AsNoTracking().Include(o => o.Items), o => o.Id == createdAggregated.Value);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(addBlocked.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(createBlocked.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(createdAggregated.IsSuccess).IsTrue();
+            await Assert.That(order.Items.Single().Count).IsEqualTo(3);
+            await Assert.That(order.Amount).IsEqualTo(fixture.Dish.Cost * 3);
+        }
+    }
+
+    [Test]
+    public async Task CreateOrderAsync_WhenCartClearThrowsAfterCommit_StillReturnsOk()
+    {
+        var fixture = await CreateFixtureAsync();
+        await fixture.OrderService.AddDishToCartAsync(fixture.Dish.Id);
+        fixture.CartStore.ThrowOnClear = true;
+
+        var created = await fixture.OrderService.CreateOrderAsync(fixture.Place.Id, fixture.WaiterA.Id);
+        var persistedCount = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(
+            db.Context.Orders.AsNoTracking(), o => o.Id == created.Value);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(created.IsSuccess).IsTrue();
+            await Assert.That(persistedCount).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task ReassignAndAdminOrderOperations_EnforceOwnershipAndWorkflowRules()
+    {
+        var fixture = await CreateFixtureAsync();
+        var orderId = await CreateTwoSteaksOrderAsync(fixture);
+        var secondOrderId = await CreateTwoSteaksOrderAsync(fixture);
+
+        var wrongOwnerHandover = await fixture.OrderService.ReassignOrderByWaiterAsync(orderId, fixture.WaiterB.Id, fixture.WaiterA.Id);
+        var nonWaiterHandover = await fixture.OrderService.ReassignOrderByWaiterAsync(orderId, fixture.WaiterA.Id, fixture.Cooker.Id);
+        var validHandover = await fixture.OrderService.ReassignOrderByWaiterAsync(orderId, fixture.WaiterA.Id, fixture.WaiterB.Id);
+
+        var oldWaiterView = await fixture.OrderService.GetOrderDetailsForWaiterAsync(orderId, fixture.WaiterA.Id);
+        var newWaiterView = await fixture.OrderService.GetOrderDetailsForWaiterAsync(orderId, fixture.WaiterB.Id);
+
+        var adminFilteredOpen = await fixture.OrderService.GetAllOrdersAsync(CustomerOrderStatus.Open, 1, 20);
+        var adminReassign = await fixture.OrderService.ReassignOrderForAdminAsync(orderId, fixture.WaiterA.Id, "admin-res-1");
+
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Accepted, fixture.Cooker.Id);
+        await fixture.KitchenService.TransitionDishStatusAsync(orderId, fixture.Dish.Id, DishPreparationStatus.Ready, fixture.Cooker.Id);
+        var adminClose = await fixture.OrderService.CloseOrderForAdminAsync(orderId, "admin-res-1");
+        var closedHandover = await fixture.OrderService.ReassignOrderByWaiterAsync(orderId, fixture.WaiterA.Id, fixture.WaiterB.Id);
+
+        var adminCancel = await fixture.OrderService.CancelOrderForAdminAsync(secondOrderId, "admin-res-1");
+        var adminFilteredCancelled = await fixture.OrderService.GetAllOrdersAsync(CustomerOrderStatus.Cancelled, 1, 20);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(wrongOwnerHandover.Status).IsEqualTo(ResultStatus.Forbidden);
+            await Assert.That(nonWaiterHandover.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(validHandover.IsSuccess).IsTrue();
+            await Assert.That(oldWaiterView.Status).IsEqualTo(ResultStatus.Forbidden);
+            await Assert.That(newWaiterView.IsSuccess).IsTrue();
+            await Assert.That(adminFilteredOpen.TotalCount).IsEqualTo(2);
+            await Assert.That(adminReassign.IsSuccess).IsTrue();
+            await Assert.That(adminClose.IsSuccess).IsTrue();
+            await Assert.That(closedHandover.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(adminCancel.IsSuccess).IsTrue();
+            await Assert.That(adminFilteredCancelled.Items.Select(o => o.Id)).Contains(secondOrderId);
+        }
+    }
+
+    private sealed class FakeWaiterService(IEnumerable<string> waiterIds) : WebApplicationRestaurant.Application.Abstractions.IUserManagementService
+    {
+        private readonly HashSet<string> _waiters = new(waiterIds, StringComparer.Ordinal);
+
+        public Task<bool> IsWaiterAsync(string userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_waiters.Contains(userId));
+
+        public Task<PagedResult<UserListItemDto>> GetUsersAsync(int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserEditDto?> GetUserForEditAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<WaiterOptionDto>> GetWaitersAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result<string>> CreateUserAsync(CreateUserDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UpdateUserAsync(UserEditDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeleteUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeactivateUserAsync(string id, string? actorUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> ActivateUserAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> ResetPasswordAsync(AdminResetPasswordDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UnlockUserAsync(string id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<RoleListItemDto>> GetRolesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> CreateRoleAsync(string roleName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> DeleteRoleAsync(string roleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserRolesEditDto?> GetUserRolesAsync(string userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Result> UpdateUserRolesAsync(string userId, IReadOnlyCollection<string> roles, string? actorUserId = null, CancellationToken cancellationToken = default, string? concurrencyStamp = null) => throw new NotImplementedException();
     }
 }

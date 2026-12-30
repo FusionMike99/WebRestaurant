@@ -42,6 +42,12 @@ public static class RestaurantTelemetry
             unit: "{order}",
             description: "Customer orders cancelled.");
 
+    public static readonly Counter<long> OrdersReassigned =
+        Meter.CreateCounter<long>(
+            "restaurant.orders.reassigned",
+            unit: "{order}",
+            description: "Customer orders reassigned to another waiter.");
+
     public static readonly Counter<long> DishStatusChanges =
         Meter.CreateCounter<long>(
             "restaurant.dishes.status_changes",
@@ -65,6 +71,12 @@ public static class RestaurantTelemetry
             "restaurant.ingredient_orders.closed",
             unit: "{order}",
             description: "Ingredient procurement orders closed.");
+
+    public static readonly Counter<long> IngredientOrdersCancelled =
+        Meter.CreateCounter<long>(
+            "restaurant.ingredient_orders.cancelled",
+            unit: "{order}",
+            description: "Ingredient procurement orders cancelled.");
 
     public static readonly Counter<long> AdminUserEvents =
         Meter.CreateCounter<long>(

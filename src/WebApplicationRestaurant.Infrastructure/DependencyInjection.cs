@@ -25,8 +25,9 @@ public static class DependencyInjection
         IHostEnvironment environment,
         bool isMigrationJob = false)
     {
-        var connectionString = isMigrationJob
-            ? configuration.GetConnectionString("MigrationsConnection") ?? configuration.GetConnectionString("DefaultConnection")
+        var migrationsConnection = configuration.GetConnectionString("MigrationsConnection");
+        var connectionString = isMigrationJob && !string.IsNullOrWhiteSpace(migrationsConnection)
+            ? migrationsConnection
             : configuration.GetConnectionString("DefaultConnection");
 
         services.AddDbContext<ApplicationContext>(options =>
@@ -92,6 +93,19 @@ public static class DependencyInjection
 
         var redisConnectionString = configuration.GetConnectionString("Redis");
         var useRedis = !string.IsNullOrWhiteSpace(redisConnectionString);
+        var allowInMemoryFallback = configuration.GetValue("Cache:AllowInMemoryFallback", false);
+        var cacheInstanceName = configuration["Cache:InstanceName"];
+        if (string.IsNullOrWhiteSpace(cacheInstanceName))
+        {
+            cacheInstanceName = "WebRestaurant:";
+        }
+
+        if (!isMigrationJob && !useRedis && !environment.IsDevelopment() && !allowInMemoryFallback)
+        {
+            throw new InvalidOperationException(
+                "ConnectionStrings:Redis must be configured in non-development environments (or explicitly set Cache:AllowInMemoryFallback=true for single-replica deployments).");
+        }
+
         if (useRedis)
         {
             var redisOptions = ConfigurationOptions.Parse(redisConnectionString!);
@@ -106,7 +120,7 @@ public static class DependencyInjection
                 .Configure<IConnectionMultiplexer>((options, multiplexer) =>
                 {
                     options.ConnectionMultiplexerFactory = () => Task.FromResult(multiplexer);
-                    options.InstanceName = "WebRestaurant:";
+                    options.InstanceName = cacheInstanceName;
                 });
         }
         else

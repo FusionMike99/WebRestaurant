@@ -312,9 +312,11 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
             await Assert.That(checkoutHtml).Contains("2.5");
         }
 
+        var orderClock = factory.Services.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
+        var targetOrderDate = orderClock.Today.AddDays(3);
         var createResponse = await PostFormAsync(cookerClient, "/Cooker/OrderingIngredients/Create", checkoutHtml, new()
         {
-            ["OrderDate"] = "2026-12-05"
+            ["OrderDate"] = targetOrderDate.ToString("yyyy-MM-dd")
         });
         await Assert.That(createResponse.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
 
@@ -335,7 +337,7 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
             {
                 await Assert.That(order.Status).IsEqualTo(IngredientOrderStatus.Open);
                 await Assert.That(order.UserId).IsEqualTo(cookerId);
-                await Assert.That(order.OrderDate).IsEqualTo(new DateOnly(2026, 12, 5));
+                await Assert.That(order.OrderDate).IsEqualTo(targetOrderDate);
                 await Assert.That(line.IngredientId).IsEqualTo(ingredientId);
                 await Assert.That(line.Count).IsEqualTo(2.5m);
                 await Assert.That(stockBeforeClose.Count).IsEqualTo(5.0m);
@@ -529,5 +531,218 @@ public sealed class EndToEndWorkflowIntegrationTests(RestaurantWebApplicationFac
         await Assert.That(isDenied)
             .IsTrue()
             .Because($"Expected Forbidden or redirect to AccessDenied, got {(int)response.StatusCode} ({response.Headers.Location}).");
+    }
+
+    [Test]
+    public async Task WaiterShiftHandover_And_AdminResOrderManagement_WorkEndToEnd()
+    {
+        int order1Id;
+        int order2Id;
+        string waiter2Id;
+        string waiter1Id;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var clock = scope.ServiceProvider.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
+
+            var waiter1 = (await userManager.FindByNameAsync("waiter1"))!;
+            waiter1Id = waiter1.Id;
+            var waiter2 = new User
+            {
+                UserName = "waiter_handover",
+                Email = "waiter_handover@restaurant.local",
+                Name = "Нова",
+                Surname = "Зміна",
+                EmailConfirmed = true
+            };
+            await Assert.That((await userManager.CreateAsync(waiter2, "Waiter123")).Succeeded).IsTrue();
+            await userManager.AddToRoleAsync(waiter2, AppRoles.Waiter);
+            waiter2Id = waiter2.Id;
+
+            var category = await db.Categories.FirstAsync();
+            var unit = await db.DishUnits.FirstAsync();
+            var place = new Place { Number = 77 };
+            var dish = new Dish { Name = "Салат Цезар", Weight = 200m, Cost = 150m, CategoryId = category.Id, DishUnitId = unit.Id };
+            db.AddRange(place, dish);
+            await db.SaveChangesAsync();
+
+            var order1 = new Order
+            {
+                CreateTime = clock.UtcNow,
+                PlaceId = place.Id,
+                UserId = waiter1Id,
+                Status = CustomerOrderStatus.Open,
+                Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 150m, Status = DishPreparationStatus.Ready }]
+            };
+            order1.RecalculateAmount();
+            var order2 = new Order
+            {
+                CreateTime = clock.UtcNow,
+                PlaceId = place.Id,
+                UserId = waiter1Id,
+                Status = CustomerOrderStatus.Open,
+                Items = [new OrderItem { DishId = dish.Id, Count = 1, UnitPrice = 150m, Status = DishPreparationStatus.Awaiting }]
+            };
+            order2.RecalculateAmount();
+            db.AddRange(order1, order2);
+            await db.SaveChangesAsync();
+            order1Id = order1.Id;
+            order2Id = order2.Id;
+        }
+
+        // Waiter 1 hands order1 to waiter2
+        using var waiter1Client = await factory.CreateAuthenticatedClientAsync("waiter1", "Waiter123");
+        var handoverToken = await GetAntiForgeryTokenAsync(waiter1Client, $"/Waiter/ChangingOrderStatuses/Details/{order1Id}");
+        var handoverResp = await PostWithTokenAsync(waiter1Client, $"/Waiter/ChangingOrderStatuses/ReassignOrder/{order1Id}", handoverToken, new()
+        {
+            ["targetWaiterUserId"] = waiter2Id
+        });
+        await Assert.That(handoverResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        // Waiter 1 is now denied access to order1
+        await AssertAccessDeniedAsync(await waiter1Client.GetAsync($"/Waiter/ChangingOrderStatuses/Details/{order1Id}"));
+
+        // Waiter 2 can view and close order1
+        using var waiter2Client = await factory.CreateAuthenticatedClientAsync("waiter_handover", "Waiter123");
+        var waiter2Details = await waiter2Client.GetAsync($"/Waiter/ChangingOrderStatuses/Details/{order1Id}");
+        await Assert.That(waiter2Details.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var closeToken = RestaurantWebApplicationFactory.ExtractAntiForgeryToken(await waiter2Details.Content.ReadAsStringAsync());
+        var closeResp = await PostWithTokenAsync(waiter2Client, $"/Waiter/ChangingOrderStatuses/CloseOrder/{order1Id}", closeToken, []);
+        await Assert.That(closeResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        // adminRes views /RestaurantAdministration/Orders, reassigns order2 to waiter2, then cancels order2
+        using var adminResClient = await factory.CreateAuthenticatedClientAsync("adminRes1", "Admin123");
+        var ordersIndex = await adminResClient.GetAsync("/RestaurantAdministration/Orders?status=Open");
+        await Assert.That(ordersIndex.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        var adminDetailsToken = await GetAntiForgeryTokenAsync(adminResClient, $"/RestaurantAdministration/Orders/Details/{order2Id}");
+        var reassignResp = await PostWithTokenAsync(adminResClient, $"/RestaurantAdministration/Orders/ReassignOrder/{order2Id}", adminDetailsToken, new()
+        {
+            ["targetWaiterUserId"] = waiter2Id
+        });
+        await Assert.That(reassignResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        var cancelToken = await GetAntiForgeryTokenAsync(adminResClient, $"/RestaurantAdministration/Orders/Details/{order2Id}");
+        var cancelResp = await PostWithTokenAsync(adminResClient, $"/RestaurantAdministration/Orders/CancelOrder/{order2Id}", cancelToken, []);
+        await Assert.That(cancelResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var persisted1 = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == order1Id);
+            var persisted2 = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == order2Id);
+            using (Assert.Multiple())
+            {
+                await Assert.That(persisted1.Status).IsEqualTo(CustomerOrderStatus.Closed);
+                await Assert.That(persisted1.UserId).IsEqualTo(waiter2Id);
+                await Assert.That(persisted2.Status).IsEqualTo(CustomerOrderStatus.Cancelled);
+                await Assert.That(persisted2.UserId).IsEqualTo(waiter2Id);
+            }
+        }
+    }
+
+    [Test]
+    public async Task AdminDeactivation_ImmediatelyRevokesActiveCookie_AndBlocksFutureLogin()
+    {
+        string targetUserId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var target = new User
+            {
+                UserName = "waiter_revoke",
+                Email = "waiter_revoke@restaurant.local",
+                Name = "Тест",
+                Surname = "Відкликання",
+                EmailConfirmed = true
+            };
+            await Assert.That((await userManager.CreateAsync(target, "Waiter123")).Succeeded).IsTrue();
+            await userManager.AddToRoleAsync(target, AppRoles.Waiter);
+            targetUserId = target.Id;
+        }
+
+        using var targetClient = await factory.CreateAuthenticatedClientAsync("waiter_revoke", "Waiter123");
+        var beforeDeactivate = await targetClient.GetAsync("/Waiter/Ordering");
+        await Assert.That(beforeDeactivate.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
+        var usersToken = await GetAntiForgeryTokenAsync(adminClient, "/Administration/Users");
+        var deactivateResp = await PostWithTokenAsync(adminClient, $"/Administration/Users/Deactivate/{targetUserId}", usersToken, []);
+        await Assert.That(deactivateResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        // Existing cookie must be rejected immediately on the very next request
+        var afterDeactivate = await targetClient.GetAsync("/Waiter/Ordering");
+        await Assert.That(afterDeactivate.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        await Assert.That(afterDeactivate.Headers.Location?.ToString())
+            .Contains("/Account/Login", StringComparison.OrdinalIgnoreCase);
+
+        // Subsequent login must fail
+        using var freshClient = factory.CreateNoRedirectClient();
+        var loginToken = await GetAntiForgeryTokenAsync(freshClient, "/Account/Login");
+        var loginResp = await PostWithTokenAsync(freshClient, "/Account/Login", loginToken, new()
+        {
+            ["UserName"] = "waiter_revoke",
+            ["Password"] = "Waiter123",
+            ["RememberMe"] = "false"
+        });
+        await Assert.That(loginResp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
+    public async Task AdminCancelsIngredientOrder_SetsCancelledWithoutChangingStock()
+    {
+        int orderId;
+        int ingredientId;
+        decimal initialStock = 12.5m;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var clock = scope.ServiceProvider.GetRequiredService<WebApplicationRestaurant.Application.Common.IRestaurantClock>();
+            var cooker = (await userManager.FindByNameAsync("cooker1"))!;
+            var unit = await db.IngredientUnits.FirstAsync();
+            var ingredient = new Ingredient
+            {
+                Name = "Скасування тест",
+                Count = initialStock,
+                DeliveryDate = clock.Today,
+                IngredientUnitId = unit.Id
+            };
+            db.Ingredients.Add(ingredient);
+            await db.SaveChangesAsync();
+            ingredientId = ingredient.Id;
+
+            var order = new OrderIngredients
+            {
+                CreateDate = clock.UtcNow,
+                OrderDate = clock.Today.AddDays(1),
+                Status = IngredientOrderStatus.Open,
+                UserId = cooker.Id,
+                Items = [new OrderIngredientsItem { IngredientId = ingredient.Id, Count = 5m }]
+            };
+            db.OrderIngredients.Add(order);
+            await db.SaveChangesAsync();
+            orderId = order.Id;
+        }
+
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("adminIS1", "Admin123");
+        var token = await GetAntiForgeryTokenAsync(adminClient, $"/Administration/ChangingOrderIngredientsStatuses/Details/{orderId}");
+        var cancelResp = await PostWithTokenAsync(adminClient, $"/Administration/ChangingOrderIngredientsStatuses/CancelOrder/{orderId}", token, []);
+        await Assert.That(cancelResp.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationContext>();
+            var order = await db.OrderIngredients.AsNoTracking().SingleAsync(o => o.Id == orderId);
+            var ingredient = await db.Ingredients.AsNoTracking().SingleAsync(i => i.Id == ingredientId);
+            using (Assert.Multiple())
+            {
+                await Assert.That(order.Status).IsEqualTo(IngredientOrderStatus.Cancelled);
+                await Assert.That(ingredient.Count).IsEqualTo(initialStock);
+            }
+        }
     }
 }

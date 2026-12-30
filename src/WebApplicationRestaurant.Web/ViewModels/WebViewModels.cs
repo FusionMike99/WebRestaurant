@@ -66,4 +66,5 @@ public sealed class PaginationViewModel
     public int TotalCount { get; init; }
     public string Action { get; init; } = "Index";
     public int? RouteId { get; init; }
+    public string? Status { get; init; }
 }

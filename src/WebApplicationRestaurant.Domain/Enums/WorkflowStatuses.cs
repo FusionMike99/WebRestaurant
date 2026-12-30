@@ -36,5 +36,6 @@ public enum CustomerOrderStatus
 public enum IngredientOrderStatus
 {
     Open = 1,
-    Closed = 2
+    Closed = 2,
+    Cancelled = 3
 }

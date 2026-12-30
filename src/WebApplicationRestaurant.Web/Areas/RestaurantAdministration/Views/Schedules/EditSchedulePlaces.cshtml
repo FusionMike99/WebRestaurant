@@ -12,6 +12,7 @@
 
 <form asp-action="EditSchedulePlaces" method="post">
     <input type="hidden" name="scheduleId" value="@Model.ScheduleId" />
+    <input type="hidden" name="version" value="@Model.Version" />
 
     @if (Model.AllPlaces.Count == 0)
     {

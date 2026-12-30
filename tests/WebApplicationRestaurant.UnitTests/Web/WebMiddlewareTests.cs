@@ -201,4 +201,70 @@ public sealed class WebMiddlewareTests
             public void Dispose() { }
         }
     }
+
+    [Test]
+    [Arguments("/Account/Login")]
+    [Arguments("/Account/Login/")]
+    [Arguments("/Account/Login/1")]
+    public async Task RedisLoginRateLimitMiddleware_WithLoginMetadata_InvokesNextWhenRedisNotConfigured(string path)
+    {
+        var nextCalled = false;
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var logger = new ScopeCapturingLogger<WebApplicationRestaurant.Web.Security.RedisLoginRateLimitMiddleware>();
+        var middleware = new WebApplicationRestaurant.Web.Security.RedisLoginRateLimitMiddleware(
+            _ =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            },
+            config,
+            TimeProvider.System,
+            logger);
+
+        var context = new DefaultHttpContext
+        {
+            Request = { Path = path, Method = HttpMethods.Post },
+            RequestServices = new EmptyServiceProvider()
+        };
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute("login")),
+            "login"));
+
+        await middleware.InvokeAsync(context);
+
+        await Assert.That(nextCalled).IsTrue();
+    }
+
+    [Test]
+    public async Task RedisLoginRateLimitMiddleware_WithoutLoginMetadata_BypassesEvenWithTrailingPath()
+    {
+        var nextCalled = false;
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var logger = new ScopeCapturingLogger<WebApplicationRestaurant.Web.Security.RedisLoginRateLimitMiddleware>();
+        var middleware = new WebApplicationRestaurant.Web.Security.RedisLoginRateLimitMiddleware(
+            _ =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            },
+            config,
+            TimeProvider.System,
+            logger);
+
+        var context = new DefaultHttpContext
+        {
+            Request = { Path = "/Account/Login", Method = HttpMethods.Get },
+            RequestServices = new EmptyServiceProvider()
+        };
+
+        await middleware.InvokeAsync(context);
+
+        await Assert.That(nextCalled).IsTrue();
+    }
+
+    private sealed class EmptyServiceProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
 }

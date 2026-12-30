@@ -8,6 +8,7 @@
 <form asp-action="EditRecipe" method="post">
     <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
     <input type="hidden" asp-for="DishId" />
+    <input type="hidden" asp-for="Version" />
     <input type="hidden" asp-for="DishName" />
 
     @if (Model.Items.Count == 0)

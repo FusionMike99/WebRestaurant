@@ -7,8 +7,8 @@ public class Order
 {
     public int Id { get; set; }
     public DateTimeOffset CreateTime { get; set; }
-    public DateTimeOffset? FinishTime { get; set; }
-    public decimal Amount { get; set; }
+    public DateTimeOffset? FinishTime { get; private set; }
+    public decimal Amount { get; private set; }
     public CustomerOrderStatus Status { get; set; } = CustomerOrderStatus.Open;
     public int PlaceId { get; set; }
     public string UserId { get; set; } = string.Empty;
@@ -24,6 +24,19 @@ public class Order
 
     public int CountUnreadyItems() =>
         Items.Count(item => item.Status != DishPreparationStatus.Ready);
+
+    public bool TryReassignWaiter(string newWaiterUserId)
+    {
+        if (Status != CustomerOrderStatus.Open
+            || string.IsNullOrWhiteSpace(newWaiterUserId)
+            || string.Equals(UserId, newWaiterUserId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        UserId = newWaiterUserId;
+        return true;
+    }
 
     public bool TryClose(DateTimeOffset closedAt)
     {
@@ -117,6 +130,17 @@ public class OrderIngredients
         Status = IngredientOrderStatus.Closed;
         return true;
     }
+
+    public bool TryCancel()
+    {
+        if (Status != IngredientOrderStatus.Open)
+        {
+            return false;
+        }
+
+        Status = IngredientOrderStatus.Cancelled;
+        return true;
+    }
 }
 
 public class OrderIngredientsItem
@@ -133,9 +157,12 @@ public class User : IdentityUser
 {
     public string Name { get; set; } = string.Empty;
     public string Surname { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
 
     public List<Order> Orders { get; set; } = [];
     public List<OrderIngredients> OrderIngredients { get; set; } = [];
     public List<OrderItem> PreparedOrderItems { get; set; } = [];
     public List<Schedule> Schedules { get; set; } = [];
+    public List<Reservation> CreatedReservations { get; set; } = [];
+    public List<Reservation> CancelledReservations { get; set; } = [];
 }

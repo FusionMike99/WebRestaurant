@@ -23,6 +23,9 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         entity.Property(e => e.Surname)
             .IsRequired()
             .HasMaxLength(100);
+
+        entity.Property(e => e.IsActive)
+            .HasDefaultValue(true);
     }
 }
 

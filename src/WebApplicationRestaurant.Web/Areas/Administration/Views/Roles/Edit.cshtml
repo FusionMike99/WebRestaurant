@@ -14,6 +14,7 @@
     <div class="col-md-6">
         <form asp-action="Edit" method="post">
             <input type="hidden" name="userId" value="@Model.UserId" />
+            <input type="hidden" name="concurrencyStamp" value="@Model.ConcurrencyStamp" />
 
             @if (Model.AllRoles.Count == 0)
             {

@@ -250,11 +250,12 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
         db.Context.AddRange(waiter, placeWithOpenOrder, placeWithClosedOrder, placeWithActiveBooking, freePlace);
         await db.Context.SaveChangesAsync();
 
-        db.Context.Orders.AddRange(
-            new Order { CreateTime = BaseClock, PlaceId = placeWithOpenOrder.Id, UserId = waiter.Id, Amount = 100m, Status = CustomerOrderStatus.Open },
-            new Order { CreateTime = BaseClock, FinishTime = BaseClock.AddMinutes(30), PlaceId = placeWithClosedOrder.Id, UserId = waiter.Id, Amount = 100m, Status = CustomerOrderStatus.Closed });
+        var openOrder = new Order { CreateTime = BaseClock, PlaceId = placeWithOpenOrder.Id, UserId = waiter.Id, Status = CustomerOrderStatus.Open };
+        var closedOrder = new Order { CreateTime = BaseClock, PlaceId = placeWithClosedOrder.Id, UserId = waiter.Id, Status = CustomerOrderStatus.Closed };
+        db.Context.Orders.AddRange(openOrder, closedOrder);
+        db.Context.Entry(closedOrder).Property(o => o.FinishTime).CurrentValue = BaseClock.AddMinutes(30);
         db.Context.Reservations.Add(
-            new Reservation { PlaceId = placeWithActiveBooking.Id, ReserverName = "Андрій", ReserveTime = FirstSlotUtc, ReserveEndTime = FirstSlotUtc.AddHours(2), IsActive = true, CreatedAt = BaseClock });
+            new Reservation { PlaceId = placeWithActiveBooking.Id, ReserverName = "Андрій", ReserveTime = FirstSlotUtc, ReserveEndTime = FirstSlotUtc.AddHours(2), ReserveBlockedUntil = FirstSlotUtc.AddMinutes(135), IsActive = true, CreatedAt = BaseClock });
         await db.Context.SaveChangesAsync();
 
         var service = CreateService();
@@ -279,13 +280,13 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
     }
 
     [Test]
-    public async Task BookTableAsync_EnforcesExactTwoHourBoundaryAndConvertsRestaurantTimeZoneToUtc()
+    public async Task BookTableAsync_EnforcesCleaningBufferHalfOpenIntervalAndConvertsRestaurantTimeZoneToUtc()
     {
         var service = CreateService("Europe/Kyiv");
         var place = await service.CreatePlaceAsync(new PlaceEditDto { Number = 42 });
         await Assert.That(place.IsSuccess).IsTrue();
 
-        // 16:00 Kyiv (UTC+2 in November) == 14:00Z
+        // 16:00 Kyiv (UTC+2 in November) == 14:00Z, blocked until 16:15Z (120m + 15m buffer)
         var kyivSlot = new DateTime(2026, 11, 30, 16, 0, 0, DateTimeKind.Unspecified);
         var baseBooking = await service.BookTableAsync(new CreateReservationDto
         {
@@ -301,17 +302,29 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
             ReserverName = "Гість +2г",
             ReserveTime = kyivSlot.AddHours(2)
         });
+        var insideBuffer = await service.BookTableAsync(new CreateReservationDto
+        {
+            PlaceId = place.Value,
+            ReserverName = "Гість +2г14хв",
+            ReserveTime = kyivSlot.AddMinutes(134)
+        });
         var exactMinusTwo = await service.BookTableAsync(new CreateReservationDto
         {
             PlaceId = place.Value,
             ReserverName = "Гість -2г",
             ReserveTime = kyivSlot.AddHours(-2)
         });
-        var justAfterWindow = await service.BookTableAsync(new CreateReservationDto
+        var exactBeforeBuffer = await service.BookTableAsync(new CreateReservationDto
         {
             PlaceId = place.Value,
-            ReserverName = "Гість +2г1хв",
-            ReserveTime = kyivSlot.AddHours(2).AddMinutes(1)
+            ReserverName = "Гість -2г15хв",
+            ReserveTime = kyivSlot.AddMinutes(-135)
+        });
+        var exactAtBlockedEnd = await service.BookTableAsync(new CreateReservationDto
+        {
+            PlaceId = place.Value,
+            ReserverName = "Гість +2г15хв",
+            ReserveTime = kyivSlot.AddMinutes(135)
         });
 
         var persisted = await db.Context.Reservations.AsNoTracking().SingleAsync(r => r.Id == baseBooking.Value);
@@ -320,10 +333,54 @@ public sealed class TableReservationServiceTests(SqliteTestDb db)
             await Assert.That(persisted.ReserverName).IsEqualTo("Олена");
             await Assert.That(persisted.ReserveTime).IsEqualTo(FirstSlotUtc);
             await Assert.That(persisted.ReserveEndTime).IsEqualTo(FirstSlotUtc.AddHours(2));
+            await Assert.That(persisted.ReserveBlockedUntil).IsEqualTo(FirstSlotUtc.AddMinutes(135));
             await Assert.That(persisted.ReserveTime.Offset).IsEqualTo(TimeSpan.Zero);
             await Assert.That(exactPlusTwo.Status).IsEqualTo(ResultStatus.ValidationError);
+            await Assert.That(insideBuffer.Status).IsEqualTo(ResultStatus.ValidationError);
             await Assert.That(exactMinusTwo.Status).IsEqualTo(ResultStatus.ValidationError);
-            await Assert.That(justAfterWindow.IsSuccess).IsTrue();
+            await Assert.That(exactBeforeBuffer.IsSuccess).IsTrue();
+            await Assert.That(exactAtBlockedEnd.IsSuccess).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task BookTableAsync_WithZeroBuffer_AllowsBackToBackSlotAndRecordsAuditActors()
+    {
+        var waiter = new User { Id = "waiter-audit", UserName = "waudit", Name = "Олег", Surname = "Аудит" };
+        db.Context.Users.Add(waiter);
+        await db.Context.SaveChangesAsync();
+
+        var options = Microsoft.Extensions.Options.Options.Create(new ReservationOptions
+        {
+            ReservationDurationMinutes = 120,
+            ReservationBufferMinutes = 0
+        });
+        var service = new TableReservationService(
+            db.Context,
+            new FakeRestaurantClock(BaseClock, "UTC"),
+            NullLogger<TableReservationService>.Instance,
+            options);
+
+        var place = await service.CreatePlaceAsync(new PlaceEditDto { Number = 55 });
+        var first = await service.BookTableAsync(
+            new CreateReservationDto { PlaceId = place.Value, ReserverName = "Перший", ReserveTime = FirstSlotLocal },
+            waiter.Id);
+        var backToBack = await service.BookTableAsync(
+            new CreateReservationDto { PlaceId = place.Value, ReserverName = "Другий", ReserveTime = FirstSlotLocal.AddHours(2) },
+            waiter.Id);
+
+        var cancelled = await service.CancelReservationAsync(first.Value, waiter.Id);
+        var persistedFirst = await db.Context.Reservations.AsNoTracking().SingleAsync(r => r.Id == first.Value);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(first.IsSuccess).IsTrue();
+            await Assert.That(backToBack.IsSuccess).IsTrue();
+            await Assert.That(cancelled.IsSuccess).IsTrue();
+            await Assert.That(persistedFirst.ReserveBlockedUntil).IsEqualTo(persistedFirst.ReserveEndTime);
+            await Assert.That(persistedFirst.CreatedByUserId).IsEqualTo(waiter.Id);
+            await Assert.That(persistedFirst.CancelledByUserId).IsEqualTo(waiter.Id);
+            await Assert.That(persistedFirst.CancelledAt).IsEqualTo(BaseClock);
         }
     }
 

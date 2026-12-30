@@ -34,6 +34,7 @@ public sealed class MenuPlanEditDto
 public sealed class MenuDishesEditDto
 {
     public int MenuId { get; set; }
+    public uint Version { get; set; }
     public DateOnly PlanStartDate { get; set; }
     public DateOnly PlanEndDate { get; set; }
     public IReadOnlyList<DishListItemDto> AllDishes { get; set; } = [];
@@ -57,6 +58,7 @@ public sealed record ScheduleDetailsDto(
 public sealed class ScheduleEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Required(ErrorMessage = "Дата роботи є обов'язковою.")]
     [Display(Name = "Дата роботи")]
@@ -73,6 +75,7 @@ public sealed record PlaceOptionDto(int Id, int Number);
 public sealed class SchedulePlacesEditDto
 {
     public int ScheduleId { get; set; }
+    public uint Version { get; set; }
     public DateOnly WorkingDate { get; set; }
     public string WaiterFullName { get; set; } = string.Empty;
     public IReadOnlyList<PlaceOptionDto> AllPlaces { get; set; } = [];
@@ -87,7 +90,8 @@ public sealed record ReservationListItemDto(
     DateTimeOffset ReserveTime,
     DateTimeOffset ReserveEndTime,
     bool IsActive,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ReserveBlockedUntil = default);
 
 public sealed record PlaceListItemDto(
     int Id,

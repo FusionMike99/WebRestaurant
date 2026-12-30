@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using WebApplicationRestaurant.Application.Abstractions;
 using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Application.DTOs;
 using WebApplicationRestaurant.Application.Services.MenuPlanning;
@@ -146,7 +147,9 @@ public sealed class OrderingController(
 
 [Area("Waiter")]
 [Authorize(Policy = AppPolicies.Waiter)]
-public sealed class ChangingOrderStatusesController(IOrderService orderService) : Controller
+public sealed class ChangingOrderStatusesController(
+    IOrderService orderService,
+    IUserManagementService userManagementService) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Index(int page = 1, CancellationToken cancellationToken = default)
@@ -166,12 +169,59 @@ public sealed class ChangingOrderStatusesController(IOrderService orderService) 
 
         var waiterUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
         var result = await orderService.GetOrderDetailsForWaiterAsync(id.Value, waiterUserId, cancellationToken);
-        return result.Status switch
+        if (result.Status == ResultStatus.NotFound)
         {
-            ResultStatus.NotFound => NotFound(),
-            ResultStatus.Forbidden => Forbid(),
-            _ => View(result.Value)
-        };
+            return NotFound();
+        }
+
+        if (result.Status == ResultStatus.Forbidden)
+        {
+            return Forbid();
+        }
+
+        await PopulateOtherWaitersAsync(result.Value!.WaiterUserId, cancellationToken);
+        return View(result.Value);
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> ReassignOrder(int? id, string? targetWaiterUserId, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var waiterUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        var result = await orderService.ReassignOrderByWaiterAsync(
+            id.Value,
+            waiterUserId,
+            targetWaiterUserId ?? string.Empty,
+            cancellationToken);
+
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (result.Status == ResultStatus.Forbidden)
+        {
+            return Forbid();
+        }
+
+        if (result.IsSuccess)
+        {
+            return RedirectToAction(nameof(Index));
+        }
+
+        ModelState.AddResultErrors(result);
+        var details = await orderService.GetOrderDetailsForWaiterAsync(id.Value, waiterUserId, cancellationToken);
+        if (!details.IsSuccess)
+        {
+            return NotFound();
+        }
+
+        await PopulateOtherWaitersAsync(details.Value!.WaiterUserId, cancellationToken);
+        return View("Details", details.Value);
     }
 
     [HttpPost]
@@ -202,7 +252,13 @@ public sealed class ChangingOrderStatusesController(IOrderService orderService) 
 
         ModelState.AddResultErrors(result);
         var details = await orderService.GetOrderDetailsForWaiterAsync(id.Value, waiterUserId, cancellationToken);
-        return details.IsSuccess ? View("Details", details.Value) : NotFound();
+        if (!details.IsSuccess)
+        {
+            return NotFound();
+        }
+
+        await PopulateOtherWaitersAsync(details.Value!.WaiterUserId, cancellationToken);
+        return View("Details", details.Value);
     }
 
     [HttpPost]
@@ -233,6 +289,19 @@ public sealed class ChangingOrderStatusesController(IOrderService orderService) 
 
         ModelState.AddResultErrors(result);
         var details = await orderService.GetOrderDetailsForWaiterAsync(id.Value, waiterUserId, cancellationToken);
-        return details.IsSuccess ? View("Details", details.Value) : NotFound();
+        if (!details.IsSuccess)
+        {
+            return NotFound();
+        }
+
+        await PopulateOtherWaitersAsync(details.Value!.WaiterUserId, cancellationToken);
+        return View("Details", details.Value);
+    }
+
+    private async Task PopulateOtherWaitersAsync(string currentWaiterUserId, CancellationToken cancellationToken)
+    {
+        var waiters = await userManagementService.GetWaitersAsync(cancellationToken);
+        var others = waiters.Where(w => w.Id != currentWaiterUserId).ToList();
+        ViewData["Waiters"] = new SelectList(others, nameof(WaiterOptionDto.Id), nameof(WaiterOptionDto.FullName));
     }
 }

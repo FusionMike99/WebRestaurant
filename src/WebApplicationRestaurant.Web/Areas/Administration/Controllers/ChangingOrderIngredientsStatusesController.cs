@@ -49,4 +49,27 @@ public sealed class ChangingOrderIngredientsStatusesController(
 
         return RedirectToAction(nameof(Index));
     }
+
+    [HttpPost]
+    public async Task<IActionResult> CancelOrder(int? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return NotFound();
+        }
+
+        var result = await ingredientOrderService.CancelOrderAsync(id.Value, cancellationToken);
+        if (result.Status == ResultStatus.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!result.IsSuccess)
+        {
+            TempData["ErrorMessage"] = string.Join(" ", result.Errors);
+            return RedirectToAction(nameof(Details), new { id = id.Value });
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
 }

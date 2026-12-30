@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using WebApplicationRestaurant.Application.Common;
 using WebApplicationRestaurant.Domain.Entities;
 using WebApplicationRestaurant.Infrastructure.Data;
 using WebApplicationRestaurant.Infrastructure.Identity;
@@ -65,6 +66,8 @@ public sealed class IdentityTestFixture : IAsyncDisposable
     public TimeProvider TimeProvider { get; } = new FixedIdentityTimeProvider(
         new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
 
+    public IRestaurantClock Clock => new RestaurantClock(TimeProvider, "UTC");
+
     public UserManagementService CreateService(
         UserManager<User>? userManagerOverride = null,
         RoleManager<IdentityRole>? roleManagerOverride = null,
@@ -74,6 +77,7 @@ public sealed class IdentityTestFixture : IAsyncDisposable
             userManagerOverride ?? UserManager,
             roleManagerOverride ?? RoleManager,
             TimeProvider,
+            Clock,
             loggerOverride ?? NullLogger<UserManagementService>.Instance);
 
     public async ValueTask DisposeAsync()

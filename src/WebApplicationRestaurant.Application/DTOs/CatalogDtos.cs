@@ -7,6 +7,7 @@ public sealed record LookupItemDto(int Id, string Name);
 public sealed class LookupEditDto
 {
     public int Id { get; set; }
+    public uint Version { get; set; }
 
     [Required(ErrorMessage = "Назва є обов'язковою.")]
     [StringLength(100, MinimumLength = 1, ErrorMessage = "Довжина назви має бути від 1 до 100 символів.")]
@@ -83,12 +84,19 @@ public sealed class RecipeItemInputDto : IValidatableObject
                 "Кількість має бути від 0.001 до 100000.",
                 [nameof(Quantity)]);
         }
+        else if (IsSelected && Quantity.HasValue && decimal.Round(Quantity.Value, 3) != Quantity.Value)
+        {
+            yield return new ValidationResult(
+                "Кількість може містити не більше 3 знаків після коми.",
+                [nameof(Quantity)]);
+        }
     }
 }
 
 public sealed class DishRecipeEditDto
 {
     public int DishId { get; set; }
+    public uint Version { get; set; }
     public string DishName { get; set; } = string.Empty;
     public List<RecipeItemInputDto> Items { get; set; } = [];
 }

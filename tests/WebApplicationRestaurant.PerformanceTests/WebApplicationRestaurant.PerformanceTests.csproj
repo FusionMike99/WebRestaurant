@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WebApplicationRestaurant.Domain\WebApplicationRestaurant.Domain.csproj" />
+    <ProjectReference Include="..\..\src\WebApplicationRestaurant.Application\WebApplicationRestaurant.Application.csproj" />
+    <ProjectReference Include="..\..\src\WebApplicationRestaurant.Infrastructure\WebApplicationRestaurant.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\WebApplicationRestaurant.Web\WebApplicationRestaurant.Web.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+</Project>

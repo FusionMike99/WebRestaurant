@@ -1,0 +1,74 @@
+@inject IRestaurantClock RestaurantClock
+@model PagedResult<OrderListItemDto>
+@{
+    ViewData["Title"] = "Управління замовленнями залу";
+    var statusFilter = ViewData["StatusFilter"] as CustomerOrderStatus?;
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Управління замовленнями залу</h1>
+    <div class="btn-group" role="group" aria-label="Фільтр за статусом">
+        <a asp-action="Index" class="btn btn-sm @(statusFilter is null ? "btn-primary" : "btn-outline-primary")">Усі</a>
+        <a asp-action="Index" asp-route-status="@CustomerOrderStatus.Open" class="btn btn-sm @(statusFilter == CustomerOrderStatus.Open ? "btn-primary" : "btn-outline-primary")">Відкриті</a>
+        <a asp-action="Index" asp-route-status="@CustomerOrderStatus.Closed" class="btn btn-sm @(statusFilter == CustomerOrderStatus.Closed ? "btn-primary" : "btn-outline-primary")">Закриті</a>
+        <a asp-action="Index" asp-route-status="@CustomerOrderStatus.Cancelled" class="btn btn-sm @(statusFilter == CustomerOrderStatus.Cancelled ? "btn-primary" : "btn-outline-primary")">Скасовані</a>
+    </div>
+</div>
+
+@if (Model.Items.Count == 0)
+{
+    <div class="alert alert-info" role="alert">
+        Замовлень за обраним фільтром немає.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>№</th>
+                    <th>Столик</th>
+                    <th>Офіціант</th>
+                    <th>Час створення</th>
+                    <th>Час закриття</th>
+                    <th class="text-end">Позицій</th>
+                    <th class="text-end">Сума</th>
+                    <th>Статус</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">#@item.Id</td>
+                        <td>Столик №@item.TableNumber</td>
+                        <td>@item.WaiterFullName</td>
+                        <td>@RestaurantClock.ToRestaurantTime(item.CreateTime).ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            @if (item.FinishTime is not null)
+                            {
+                                @RestaurantClock.ToRestaurantTime(item.FinishTime.Value).ToString("dd.MM.yyyy HH:mm")
+                            }
+                            else
+                            {
+                                <span class="text-muted">—</span>
+                            }
+                        </td>
+                        <td class="text-end">@item.ItemsCount</td>
+                        <td class="text-end fw-semibold">@item.Amount.ToString("N2") грн</td>
+                        <td>
+                            <span class="badge @item.Status.ToBadgeClass()">@item.Status.ToDisplayName()</span>
+                        </td>
+                        <td class="text-end">
+                            <a asp-action="Details" asp-route-id="@item.Id" class="btn btn-outline-info btn-sm">Деталі</a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <partial name="_Pagination" model='new PaginationViewModel { Page = Model.Page, TotalPages = Model.TotalPages, TotalCount = Model.TotalCount, Action = "Index", Status = statusFilter?.ToString() }' />
+}

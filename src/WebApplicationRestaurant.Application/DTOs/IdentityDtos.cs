@@ -9,7 +9,8 @@ public sealed record UserListItemDto(
     string Name,
     string Surname,
     IReadOnlyList<string> Roles,
-    bool IsLockedOut = false);
+    bool IsLockedOut = false,
+    bool IsActive = true);
 
 public sealed record WaiterOptionDto(string Id, string FullName);
 
@@ -105,6 +106,7 @@ public sealed class CreateRoleDto
 public sealed class UserRolesEditDto
 {
     public string UserId { get; set; } = string.Empty;
+    public string? ConcurrencyStamp { get; set; }
     public string UserName { get; set; } = string.Empty;
     public string UserEmail { get; set; } = string.Empty;
     public IReadOnlyList<string> AllRoles { get; set; } = [];

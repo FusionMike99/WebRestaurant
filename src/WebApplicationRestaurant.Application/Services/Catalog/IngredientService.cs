@@ -20,6 +20,7 @@ public interface IIngredientService
 
 public sealed class IngredientService(
     IApplicationDbContext context,
+    IRestaurantClock clock,
     ILogger<IngredientService> logger) : IIngredientService
 {
     public async Task<PagedResult<IngredientListItemDto>> GetPageAsync(
@@ -78,7 +79,7 @@ public sealed class IngredientService(
 
     public async Task<Result<int>> CreateAsync(IngredientEditDto dto, CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateAsync(dto, null, cancellationToken);
+        var validation = await ValidateAsync(dto, currentEntity: null, cancellationToken);
         if (!validation.IsSuccess)
         {
             return Result<int>.ValidationError(validation.Errors);
@@ -87,11 +88,11 @@ public sealed class IngredientService(
         var ingredient = new Ingredient
         {
             Name = dto.Name.Trim(),
-            Count = dto.Count,
             DeliveryDate = dto.DeliveryDate!.Value,
             IngredientUnitId = dto.IngredientUnitId,
             IsArchived = false
         };
+        ingredient.UpdateStock(dto.Count, dto.DeliveryDate.Value);
 
         context.Ingredients.Add(ingredient);
         try
@@ -100,6 +101,7 @@ public sealed class IngredientService(
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result<int>.ValidationError($"Інгредієнт з назвою «{ingredient.Name}» вже існує.");
         }
 
@@ -120,7 +122,7 @@ public sealed class IngredientService(
             return Result.NotFound();
         }
 
-        var validation = await ValidateAsync(dto, dto.Id, cancellationToken);
+        var validation = await ValidateAsync(dto, ingredient, cancellationToken);
         if (!validation.IsSuccess)
         {
             return validation;
@@ -129,8 +131,7 @@ public sealed class IngredientService(
         context.SetOriginalVersion(ingredient, dto.Version);
 
         ingredient.Name = dto.Name.Trim();
-        ingredient.Count = dto.Count;
-        ingredient.DeliveryDate = dto.DeliveryDate!.Value;
+        ingredient.UpdateStock(dto.Count, dto.DeliveryDate!.Value);
         ingredient.IngredientUnitId = dto.IngredientUnitId;
 
         try
@@ -139,10 +140,12 @@ public sealed class IngredientService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Інгредієнт був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.ValidationError($"Інгредієнт з назвою «{ingredient.Name}» вже існує.");
         }
 
@@ -176,6 +179,31 @@ public sealed class IngredientService(
                 "Неможливо видалити або архівувати інгредієнт, поки він входить до відкритих замовлень, що очікують приготування.");
         }
 
+        var inOpenProcurementOrder = await context.OrderIngredientsItems
+            .AsNoTracking()
+            .AnyAsync(
+                oi => oi.IngredientId == id
+                      && oi.OrderIngredients.Status == Domain.Enums.IngredientOrderStatus.Open,
+                cancellationToken);
+        if (inOpenProcurementOrder)
+        {
+            return Result.ValidationError(
+                "Неможливо видалити або архівувати інгредієнт, поки він входить до відкритих замовлень на закупку.");
+        }
+
+        var today = clock.Today;
+        var inActiveOrFutureMenu = await context.MenuPlans
+            .AsNoTracking()
+            .AnyAsync(
+                mp => mp.PlanEndDate >= today
+                      && mp.Dishes.Any(d => !d.IsArchived && d.RecipeItems.Any(r => r.IngredientId == id)),
+                cancellationToken);
+        if (inActiveOrFutureMenu)
+        {
+            return Result.ValidationError(
+                "Неможливо видалити або архівувати інгредієнт, поки він входить до рецептів страв активних або майбутніх планів меню.");
+        }
+
         var isReferenced = await context.OrderIngredientsItems.AsNoTracking().AnyAsync(x => x.IngredientId == id, cancellationToken)
             || await context.RecipeItems.AsNoTracking().AnyAsync(x => x.IngredientId == id, cancellationToken);
 
@@ -194,10 +222,12 @@ public sealed class IngredientService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Інгредієнт був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Інгредієнт щойно був доданий до рецепта або замовлення. Оновіть сторінку та повторіть дію для архівації.");
         }
 
@@ -210,7 +240,7 @@ public sealed class IngredientService(
         return Result.Ok();
     }
 
-    private async Task<Result> ValidateAsync(IngredientEditDto dto, int? excludeId, CancellationToken cancellationToken)
+    private async Task<Result> ValidateAsync(IngredientEditDto dto, Ingredient? currentEntity, CancellationToken cancellationToken)
     {
         var errors = new List<string>();
         var name = dto.Name.Trim();
@@ -220,9 +250,13 @@ public sealed class IngredientService(
             errors.Add("Назва інгредієнта є обов'язковою.");
         }
 
-        if (dto.Count < 0)
+        if (dto.Count < 0 || dto.Count > Ingredient.MaxStockCount)
         {
-            errors.Add("Кількість не може бути від'ємною.");
+            errors.Add("Кількість не може бути від'ємною або перевищувати допустимий ліміт.");
+        }
+        else if (!QuantityValidation.HasValidPrecision(dto.Count, 3))
+        {
+            errors.Add("Кількість може містити не більше 3 знаків після коми.");
         }
 
         if (!dto.DeliveryDate.HasValue)
@@ -230,14 +264,19 @@ public sealed class IngredientService(
             errors.Add("Дата доставки є обов'язковою.");
         }
 
-        if (!await context.IngredientUnits.AsNoTracking().AnyAsync(u => u.Id == dto.IngredientUnitId && !u.IsArchived, cancellationToken))
+        var isRetainedArchivedUnit = currentEntity is not null && dto.IngredientUnitId == currentEntity.IngredientUnitId;
+        var unitValid = isRetainedArchivedUnit
+            ? await context.IngredientUnits.AsNoTracking().AnyAsync(u => u.Id == dto.IngredientUnitId, cancellationToken)
+            : await context.IngredientUnits.AsNoTracking().AnyAsync(u => u.Id == dto.IngredientUnitId && !u.IsArchived, cancellationToken);
+        if (!unitValid)
         {
             errors.Add("Обрана одиниця виміру не існує.");
         }
 
+        var excludeId = currentEntity?.Id;
         var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Ingredients.AsNoTracking()
-            .AnyAsync(i => !i.IsArchived && i.Id != excludeId && i.Name.ToLower() == normalizedName, cancellationToken);
+            .AnyAsync(i => !i.IsArchived && i.Id != excludeId && i.NormalizedName == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             errors.Add($"Інгредієнт з назвою «{name}» вже існує.");

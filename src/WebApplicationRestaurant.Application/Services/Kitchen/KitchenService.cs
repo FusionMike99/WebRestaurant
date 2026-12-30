@@ -113,6 +113,19 @@ public sealed class KitchenService(
 
             if (targetStatus == DishPreparationStatus.Accepted)
             {
+                var ingredientIds = await context.RecipeItems
+                    .AsNoTracking()
+                    .Where(r => r.DishId == item.DishId)
+                    .Select(r => r.IngredientId)
+                    .Distinct()
+                    .OrderBy(id => id)
+                    .ToListAsync(ct);
+
+                if (ingredientIds.Count > 0)
+                {
+                    await context.LockIngredientsAsync(ingredientIds, ct);
+                }
+
                 var recipeItems = await context.RecipeItems
                     .Include(r => r.Ingredient)
                     .Where(r => r.DishId == item.DishId)
@@ -163,6 +176,7 @@ public sealed class KitchenService(
             }
             catch (DbUpdateConcurrencyException)
             {
+                context.ClearChangeTracker();
                 return Result.Conflict("Статус страви або залишки на складі вже були змінені іншим користувачем.");
             }
 

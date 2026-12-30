@@ -23,18 +23,20 @@ public sealed class DatabaseInitializer(
     public async Task InitializeAsync(bool applyMigrations = false, CancellationToken cancellationToken = default)
     {
         var isNpgsql = context.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        var connectionOpened = false;
         var lockAcquired = false;
-
-        if (isNpgsql)
-        {
-            await context.Database.OpenConnectionAsync(cancellationToken);
-            await context.Database.ExecuteSqlAsync($"SET lock_timeout = '30s';", cancellationToken);
-            await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({AdvisoryLockId});", cancellationToken);
-            lockAcquired = true;
-        }
 
         try
         {
+            if (isNpgsql)
+            {
+                await context.Database.OpenConnectionAsync(cancellationToken);
+                connectionOpened = true;
+                await context.Database.ExecuteSqlAsync($"SET lock_timeout = '30s';", cancellationToken);
+                await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({AdvisoryLockId});", cancellationToken);
+                lockAcquired = true;
+            }
+
             if (applyMigrations && context.Database.IsRelational())
             {
                 await context.Database.MigrateAsync(cancellationToken);
@@ -59,11 +61,20 @@ public sealed class DatabaseInitializer(
         }
         finally
         {
-            if (lockAcquired)
+            if (connectionOpened)
             {
                 try
                 {
-                    await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({AdvisoryLockId});", CancellationToken.None);
+                    if (lockAcquired)
+                    {
+                        await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({AdvisoryLockId});", CancellationToken.None);
+                    }
+
+                    await context.Database.ExecuteSqlAsync($"SET lock_timeout = DEFAULT;", CancellationToken.None);
+                }
+                catch
+                {
+                    // Ignore cleanup failures if connection was dropped.
                 }
                 finally
                 {

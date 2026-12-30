@@ -30,11 +30,14 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .IsRequired();
 
         entity.HasIndex(e => new { e.UserId, e.CreateTime });
+        entity.HasIndex(e => new { e.Status, e.CreateTime, e.Id })
+            .HasDatabaseName("ix_orders_status_create_time_id");
         entity.HasIndex(e => new { e.CreateTime, e.Id })
             .HasDatabaseName("ix_orders_open_create_time_id")
             .HasFilter("status = 1");
-        entity.HasIndex(e => e.IdempotencyKey)
+        entity.HasIndex(e => new { e.UserId, e.IdempotencyKey })
             .IsUnique()
+            .HasDatabaseName("ix_orders_user_id_idempotency_key")
             .HasFilter("idempotency_key IS NOT NULL");
 
         entity.HasOne(o => o.Place)
@@ -98,7 +101,7 @@ public sealed class OrderIngredientsConfiguration : IEntityTypeConfiguration<Ord
     public void Configure(EntityTypeBuilder<OrderIngredients> entity)
     {
         entity.ToTable("order_ingredients", t =>
-            t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2)"));
+            t.HasCheckConstraint("ck_order_ingredients_status_valid", "status IN (1, 2, 3)"));
 
         entity.Property(e => e.Status)
             .HasConversion<int>()
@@ -108,8 +111,9 @@ public sealed class OrderIngredientsConfiguration : IEntityTypeConfiguration<Ord
             .IsRequired();
 
         entity.HasIndex(e => e.CreateDate);
-        entity.HasIndex(e => e.IdempotencyKey)
+        entity.HasIndex(e => new { e.UserId, e.IdempotencyKey })
             .IsUnique()
+            .HasDatabaseName("ix_order_ingredients_user_id_idempotency_key")
             .HasFilter("idempotency_key IS NOT NULL");
 
         entity.HasOne(o => o.User)

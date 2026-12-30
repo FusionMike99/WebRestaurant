@@ -12,10 +12,18 @@ public sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
             .IsRequired()
             .HasMaxLength(100);
 
+        entity.Property(e => e.NormalizedName)
+            .IsRequired()
+            .HasMaxLength(100);
+
         entity.Property(e => e.IsArchived)
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
+            .HasFilter("is_archived = false");
+
+        entity.HasIndex(e => e.NormalizedName)
+            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -28,10 +36,18 @@ public sealed class DishUnitConfiguration : IEntityTypeConfiguration<DishUnit>
             .IsRequired()
             .HasMaxLength(100);
 
+        entity.Property(e => e.NormalizedName)
+            .IsRequired()
+            .HasMaxLength(100);
+
         entity.Property(e => e.IsArchived)
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
+            .HasFilter("is_archived = false");
+
+        entity.HasIndex(e => e.NormalizedName)
+            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -44,10 +60,18 @@ public sealed class IngredientUnitConfiguration : IEntityTypeConfiguration<Ingre
             .IsRequired()
             .HasMaxLength(100);
 
+        entity.Property(e => e.NormalizedName)
+            .IsRequired()
+            .HasMaxLength(100);
+
         entity.Property(e => e.IsArchived)
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
+            .HasFilter("is_archived = false");
+
+        entity.HasIndex(e => e.NormalizedName)
+            .IsUnique()
             .HasFilter("is_archived = false");
     }
 }
@@ -66,6 +90,10 @@ public sealed class DishConfiguration : IEntityTypeConfiguration<Dish>
             .IsRequired()
             .HasMaxLength(150);
 
+        entity.Property(e => e.NormalizedName)
+            .IsRequired()
+            .HasMaxLength(150);
+
         entity.Property(e => e.Weight)
             .HasPrecision(12, 3);
 
@@ -75,7 +103,14 @@ public sealed class DishConfiguration : IEntityTypeConfiguration<Dish>
         entity.Property(e => e.IsArchived)
             .HasDefaultValue(false);
 
+        entity.Property(e => e.Revision)
+            .HasDefaultValue(0);
+
         entity.HasIndex(e => e.Name)
+            .HasFilter("is_archived = false");
+
+        entity.HasIndex(e => e.NormalizedName)
+            .IsUnique()
             .HasFilter("is_archived = false");
 
         entity.HasOne(d => d.Category)
@@ -101,6 +136,10 @@ public sealed class IngredientConfiguration : IEntityTypeConfiguration<Ingredien
             .IsRequired()
             .HasMaxLength(150);
 
+        entity.Property(e => e.NormalizedName)
+            .IsRequired()
+            .HasMaxLength(150);
+
         entity.Property(e => e.Count)
             .HasPrecision(12, 3);
 
@@ -108,6 +147,10 @@ public sealed class IngredientConfiguration : IEntityTypeConfiguration<Ingredien
             .HasDefaultValue(false);
 
         entity.HasIndex(e => e.Name)
+            .HasFilter("is_archived = false");
+
+        entity.HasIndex(e => e.NormalizedName)
+            .IsUnique()
             .HasFilter("is_archived = false");
 
         entity.HasOne(i => i.IngredientUnit)

@@ -12,6 +12,7 @@ public interface ILookupService<TEntity> where TEntity : class, ILookupEntity, n
 {
     Task<PagedResult<LookupItemDto>> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<LookupItemDto>> GetAllActiveAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<LookupItemDto>> GetAllActiveIncludingAsync(int? includeId, CancellationToken cancellationToken = default);
     Task<LookupEditDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<Result<int>> CreateAsync(LookupEditDto dto, CancellationToken cancellationToken = default);
     Task<Result> UpdateAsync(LookupEditDto dto, CancellationToken cancellationToken = default);
@@ -53,11 +54,32 @@ public sealed class LookupService<TEntity>(
             .Select(x => new LookupItemDto(x.Id, x.Name))
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<LookupItemDto>> GetAllActiveIncludingAsync(
+        int? includeId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!includeId.HasValue || includeId.Value <= 0)
+        {
+            return await GetAllActiveAsync(cancellationToken);
+        }
+
+        var items = await context.Set<TEntity>()
+            .AsNoTracking()
+            .Where(x => !x.IsArchived || x.Id == includeId.Value)
+            .OrderBy(x => x.Name)
+            .Select(x => new { x.Id, x.Name, x.IsArchived })
+            .ToListAsync(cancellationToken);
+
+        return items
+            .Select(x => new LookupItemDto(x.Id, x.IsArchived ? $"{x.Name} (архів)" : x.Name))
+            .ToList();
+    }
+
     public async Task<LookupEditDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default) =>
         await context.Set<TEntity>()
             .AsNoTracking()
             .Where(x => x.Id == id && !x.IsArchived)
-            .Select(x => new LookupEditDto { Id = x.Id, Name = x.Name })
+            .Select(x => new LookupEditDto { Id = x.Id, Version = x.Version, Name = x.Name })
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<Result<int>> CreateAsync(LookupEditDto dto, CancellationToken cancellationToken = default)
@@ -71,7 +93,7 @@ public sealed class LookupService<TEntity>(
         var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => !x.IsArchived && x.Name.ToLower() == normalizedName, cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.NormalizedName == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
@@ -85,6 +107,7 @@ public sealed class LookupService<TEntity>(
         }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result<int>.ValidationError($"Запис з назвою «{name}» вже існує.");
         }
 
@@ -114,19 +137,26 @@ public sealed class LookupService<TEntity>(
         var normalizedName = name.ToLowerInvariant();
         var duplicateExists = await context.Set<TEntity>()
             .AsNoTracking()
-            .AnyAsync(x => !x.IsArchived && x.Id != dto.Id && x.Name.ToLower() == normalizedName, cancellationToken);
+            .AnyAsync(x => !x.IsArchived && x.Id != dto.Id && x.NormalizedName == normalizedName, cancellationToken);
         if (duplicateExists)
         {
             return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
         }
 
+        context.SetOriginalVersion(entity, dto.Version);
         entity.Name = name;
         try
         {
             await context.SaveChangesAsync(cancellationToken);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.ClearChangeTracker();
+            return Result.Conflict("Запис був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
+        }
         catch (DbUpdateException ex) when (context.IsUniqueOrExclusionViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.ValidationError($"Запис з назвою «{name}» вже існує.");
         }
 
@@ -163,10 +193,12 @@ public sealed class LookupService<TEntity>(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Запис був змінений іншим користувачем. Оновіть сторінку та спробуйте ще раз.");
         }
         catch (DbUpdateException ex) when (context.IsForeignKeyViolation(ex))
         {
+            context.ClearChangeTracker();
             return Result.Conflict("Запис щойно був використаний іншим об'єктом. Оновіть сторінку та повторіть дію для архівації.");
         }
 
